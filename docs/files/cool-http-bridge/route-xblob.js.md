@@ -1,0 +1,29 @@
+# route-xblob.js
+
+## Purpose
+HTTP handlers for XBlob operations: create/write (upload), read (download), transfer, grant, unlink, soft-link/soft-unlink, announce-host, and broadcast. It translates raw HTTP request bodies into X11 `xintent` XBlob calls and renders blob payloads back over HTTP (raw or JSON).
+
+## Role in the architecture
+Used by `index.js` (all `/xblob/*` and `/blobs/*` routes). It is the blob I/O boundary between HTTP clients and the X11 blob store, relying on `server-globals.js` for card-window blob NAT translation and stream tracking.
+
+## Key exports
+Factory `module.exports = ({ X, clientWin }) => ({...})` returning `routeXBlobCreate`, `routeXBlobRead`, `routeXBlobTransfer`, `routeXBlobGrant`, `routeXBlobUnlink`, `routeXBlobSoftLink`, `routeXBlobSoftUnlink`, `routeXBlobAnnounceHost`, `routeXBlobBroadcast`.
+
+## API
+- `routeXBlobCreate` — parses the upload body (`parseBlobCreatePayload`); if a `:blobId` param is present it `XBlobWrite`s to that blob, else `XBlobCreate`s. Returns `201` for new PUT uploads, `200` otherwise, with `X-Blob-Id` and `contentEncoding` headers.
+- `routeXBlobRead` — `XBlobRead`s the target blob (with `acceptReadableStream: true`); responds via `sendRawHttpBlob` when the client wants raw (`wantsRawHttpBlobResponse`), else JSON `{ blobId, blob }`; `404` on error.
+- `routeXBlobTransfer` / `routeXBlobGrant` — transfer/grant a blob to a grantee window (`XBlobTransfer`/`XBlobGrant`); `400` on invalid blobId.
+- `routeXBlobUnlink` — `XBlobUnlink`; `400` on invalid blobId.
+- `routeXBlobSoftLink` / `routeXBlobSoftUnlink` — soft link/unlink by a link window (grantee) (`XBlobSoftLink`/`XBlobSoftUnlink`).
+- `routeXBlobAnnounceHost` — `XBlobAnnounceHost` with a host window.
+- `routeXBlobBroadcast` — `XBlobBroadcast` with host/version.
+- Internals: `parseBlobId`/`toHexBlobId` (id parsing/formatting), `resolveSenderWin` (sender from `X-Card-Window`/`cardWin`), `resolveLocalBlobId` (translates a card virtual blob id to local via `serverGlobals.translateCardBlobToLocal`), `createTempFdForBuffer`, `extractRawUploadEncodingAndData`, `parseBlobCreatePayload`, `wantsRawHttpBlobResponse`, `tryPipeFdStream`, `convertBlobPayloadToBuffer`, `sendRawHttpBlob`.
+
+## Dependencies
+`fs`, `path`, `crypto`, `../x11-promises/xintent`, `../server-tools` (`Logger`), `./server-globals`.
+
+## Notes
+- `createTempFdForBuffer` writes a buffer to `/tmp/xintent_blobs`, unlinks the file, and returns the open fd as `/proc/<pid>/fd/<fd>` for fd-rights transfer.
+- `tryPipeFdStream` streams a blob that is a numeric fd or `/proc/`/`/dev/` path directly into the response (`fs.createReadStream(...).pipe(res)`), registering a card stream for backpressure tracking; `sendRawHttpBlob` otherwise buffers and sends.
+- `wantsRawHttpBlobResponse` prefers raw for `GET`/`?format=http`, or when `Accept` matches `*/*`, `audio/`, `image/`, `text/`, `application/octet-stream`; `req.body.json` forces JSON.
+- Blob id resolution accepts hex (`0x…`), decimal, or raw ids; card virtual ids are translated to local ids before X11 calls.
