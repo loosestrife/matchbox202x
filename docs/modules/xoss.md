@@ -1,0 +1,32 @@
+# xoss — X Audio Output Stream Subsystem: C core for audio/CD-ROM over X
+
+## Overview
+The C core that implements the `xoss ./glquake` design from `GlQuake.md`: it makes `/dev/audio` and `/dev/cdrom` location-transparent for unmodified legacy binaries (e.g. a 1997 `glquake.glx`). A thin `LD_PRELOAD` shim intercepts the game's `open`/`write`/`ioctl` syscalls, re-blocks PCM into ~50 ms chunks, and ships them across the X11/XAudio/XBlob session to the node with the speaker, so the server room hears nothing. It sits at the app-to-X-session boundary in matchbox202x, alongside the XINTENT/XAUDIO/XBLOB protocol described in `README.md`. No sound daemon and no new IPC: `$DISPLAY` is the whole configuration.
+
+## Key files
+- `xoss/Makefile` — GNU Make build of the three artifacts: `libxoss.so` (shared, `-ldl -lX11 -lm`), the `xoss` launcher, and the `test_glquake_sim` smoke test.
+- `xoss/xoss.c` — the `xoss` CLI launcher/entry point: parses `--stream-policy/--block-size/--transcode/--fallback/--cd-test`, exports the knobs as `XOSS_*` env vars, prepends `libxoss.so` to `LD_PRELOAD`, and `execvp`s the target; `--cd-test <track>` streams ~10 s of a generated tone over X11 and prints a JSON report.
+- `xoss/libxoss.c` — the `LD_PRELOAD` interposer library: interposes `open/open64/openat/openat64`, `close`, `write`, `ioctl`, maps device paths (`/dev/audio`, `/dev/dsp`, `/dev/sound/*`, `/dev/cdrom`, `/dev/cdaudio`, `/dev/cd0`, `/dev/acd0`, `/dev/sr0`, `/dev/scd0`) to pipe-based fake fds tracked in a 64-entry `g_fds[]` table.
+- `xoss/xoss_internal.h` — single-TU internal header: X11 IPC state, `XOSS_*` env config, the 1×1 client window, and the wire path — `send_audio_chunk()` (WAV-framed payload on the window's `XINTENT_DATA` property + `XAUDIO_PLAY_V0` ClientMessage to the sink) and `send_cd_control()`.
+- `xoss/xoss_ioctl.h` — single-TU internal header: the faked OSS/CD-ROM `ioctl()` handlers (`SNDCTL_DSP_*` audio geometry; `CDROMREADTOCHDR`, `CDROMREADTOCENTRY`, `CDROMPLAYTRK`, `CDROMPAUSE/RESUME`, `CDROMSUBCHNL`, `CDROMSTOP`) that mutate per-fd state and fire X11 control messages.
+- `xoss/test_glquake_sim.c` — self-contained stand-in for the unmodified 1997 game: opens `/dev/dsp` + `/dev/cdrom`, issues the classic OSS/CDROM ioctls, and writes 10 blocks of 50 ms of 22050 Hz stereo 16-bit 440 Hz sine.
+
+## Architecture / how it works
+`xoss` (the launcher) is the front door: it locates `libxoss.so` (next to the exe via `/proc/self/exe`, else `./`, else `/usr/local/lib`), exports the stream-policy/block-size/transcode/fallback knobs as `XOSS_*` env vars, prepends the library to `LD_PRELOAD` (preserving existing entries), and execs the real binary. Inside the target, `libxoss.c` resolves the real libc functions via `dlsym(RTLD_NEXT, ...)` and intercepts the device syscalls: opens of the device paths above are replaced by fake fds (created from `pipe()`, write end closed immediately, so only fds 0–63 are tracked); every other path passes through. `write()` on an `FD_TYPE_AUDIO` fd accumulates into a 128 KiB buffer and flushes fixed blocks sized from `XOSS_BLOCK_SIZE` (default 50 ms) via `send_audio_chunk()`; `ioctl()` on a tracked fake fd goes to `dispatch_xoss_ioctl()`. `xoss_internal.h` owns the X side: `init_x11()` lazily connects to `$DISPLAY`, `setup_x11_atoms_and_windows()` finds the XINTENT (else XCHANNEL) router and the `SESSION_SPEAKERS` audio sink via X selection owners and creates the 1×1 client window, and each chunk is WAV-framed, stashed on the window's `XINTENT_DATA` property (`XA_STRING`, format 8), followed by a `XAUDIO_PLAY_V0` ClientMessage to the sink. `xoss_ioctl.h` synthesizes the ioctls the era's binaries issue (half the 1997 drives returned `ENOTTY`, so soundtracks "quietly died"); CD control words map to `send_cd_control(cmd, track)` with 1=play, 2=pause, 3=resume, 4=stop, and `CDROMSUBCHNL` position is synthesized from elapsed wall time. If `$DISPLAY` is unset or unreachable, init bails early and the send helpers become no-ops, degrading to the mode named by `XOSS_FALLBACK` (default `null` = drop audio).
+
+## Run / build / test
+- Build: `cd xoss && make` (gcc, `CFLAGS=-Wall -Wextra -O2 -fPIC -I.`, `LDFLAGS=-shared -ldl -lX11 -lm`). Prerequisites: X11 dev headers (`<X11/Xlib.h>`, `<X11/Xatom.h>`, `<X11/Xutil.h>`), `libdl` for `RTLD_NEXT`, Linux OSS/CDROM headers. Default target `all` builds `libxoss.so`, `xoss`, `test_glquake_sim`; `make clean` removes artifacts.
+- Run: `xoss [options] <command> [args...]`, e.g. `xoss ./glquake`. Options: `--stream-policy <policy>` (default `MediaStream`), `--block-size <spec>` (default `50ms`), `--transcode <spec>` (default `audio/raw;rate=22050;channels=2`), `--fallback=<null|local>` (default `null`; attached `=` form), `-h/--help`.
+- Test: `xoss --cd-test <track>` — the no-Quake verification path (10 s tone on `$DISPLAY`, JSON report). `test_glquake_sim` — run under the launcher or with `LD_PRELOAD=./libxoss.so` to exercise the faked ioctls and X11 chunking without the actual 1997 binary.
+
+## Dependencies
+- Depends on: X11 (`libX11`), POSIX `dlfcn` (`RTLD_NEXT`), Linux OSS soundcard/CDROM ioctl headers (`<sys/soundcard.h>`, `<linux/cdrom.h>`); at runtime, `$DISPLAY` and an XINTENT/XAUDIO-capable X server.
+- Depended on by: no other monorepo code — it is standalone. Runtime consumers are the `xoss` launcher (which loads `libxoss.so` via `LD_PRELOAD`) and end users launching legacy GLX binaries, per `GlQuake.md`/`README.md`.
+
+## Notes
+- Prebuilt binaries (`libxoss.so`, `xoss`, `test_glquake_sim`) are checked in next to the sources; they are build outputs, not documented source files.
+- `XOSS_BLOCK_SIZE` is exported as a plain integer in ms; `xoss_internal.h` reads it with `atoi`, so `--block-size 50ms` parses as `50` (trailing `ms` ignored).
+- `read()` is **not** interposed: reads on a fake `FD_TYPE_CDROM` fd hit the write-end-closed pipe and return EOF, so the CD path is control/ioctl-only in this prototype.
+- `XBLOB_CREATE_V0` is interned but unused by the send helpers — blob creation is the router/runtime's job; the shim only delivers chunks.
+- `--cd-test` prints the ReadableStream report (producer `cdaud/xoss`, transport `STREAMS_TCP_DIRECT`) even when the display is unreachable, degrading to standalone buffer generation.
+- The GL side (glquake's GLX over X11, Rage PCI acceleration on the Mac) is out of scope for this C module; `xoss` handles only the audio/CD path.
