@@ -112,6 +112,7 @@ Binary, media, model, lock, and generated artifacts are intentionally not docume
 - [`cool-tts/make_wavs/tts/tts_kokoro.py`](files/cool-tts/make_wavs/tts/tts_kokoro.py.md)
 - [`cool-tts/make_wavs/tts/tts_piper.py`](files/cool-tts/make_wavs/tts/tts_piper.py.md)
 - [`cool-tts/make_wavs/tts/tts_qwen3.py`](files/cool-tts/make_wavs/tts/tts_qwen3.py.md)
+- [`cool-tts/make_wavs/tts/tts_reverb.py`](files/cool-tts/make_wavs/tts/tts_reverb.py.md)
 - [`cool-tts/tests/test_tts.py`](files/cool-tts/tests/test_tts.py.md)
 - [`cool-tts/pyproject.toml`](files/cool-tts/pyproject.toml.md)
 - [`cool-tts/matchbox.toml`](files/cool-tts/matchbox.toml.md)
@@ -159,6 +160,7 @@ Binary, media, model, lock, and generated artifacts are intentionally not docume
 - [`Flammenwerfer/app/src/main/java/org/xintent/flammenwerfer/XIntentClient.kt`](files/Flammenwerfer/app/src/main/java/org/xintent/flammenwerfer/XIntentClient.kt.md)
 - [`Flammenwerfer/app/src/main/java/org/xintent/flammenwerfer/XIntentJSBridge.kt`](files/Flammenwerfer/app/src/main/java/org/xintent/flammenwerfer/XIntentJSBridge.kt.md)
 - [`Flammenwerfer/app/src/main/java/org/xintent/flammenwerfer/XIntentCatalogParser.kt`](files/Flammenwerfer/app/src/main/java/org/xintent/flammenwerfer/XIntentCatalogParser.kt.md)
+- [`Flammenwerfer/app/src/main/java/org/xintent/flammenwerfer/IncomingTransferManager.kt`](files/Flammenwerfer/app/src/main/java/org/xintent/flammenwerfer/IncomingTransferManager.kt.md)
 
 ### App: cards & media activities
 - [`Flammenwerfer/app/src/main/java/org/xintent/flammenwerfer/CardsActivity.kt`](files/Flammenwerfer/app/src/main/java/org/xintent/flammenwerfer/CardsActivity.kt.md)
@@ -166,6 +168,7 @@ Binary, media, model, lock, and generated artifacts are intentionally not docume
 - [`Flammenwerfer/app/src/main/java/org/xintent/flammenwerfer/PlayMediaActivity.kt`](files/Flammenwerfer/app/src/main/java/org/xintent/flammenwerfer/PlayMediaActivity.kt.md)
 - [`Flammenwerfer/app/src/main/java/org/xintent/flammenwerfer/PlayMediaController.kt`](files/Flammenwerfer/app/src/main/java/org/xintent/flammenwerfer/PlayMediaController.kt.md)
 - [`Flammenwerfer/app/src/main/java/org/xintent/flammenwerfer/ProcessTextActivity.kt`](files/Flammenwerfer/app/src/main/java/org/xintent/flammenwerfer/ProcessTextActivity.kt.md)
+- [`Flammenwerfer/app/src/main/java/org/xintent/flammenwerfer/DataTransferActivity.kt`](files/Flammenwerfer/app/src/main/java/org/xintent/flammenwerfer/DataTransferActivity.kt.md)
 
 ### App: services, providers & audio
 - [`Flammenwerfer/app/src/main/java/org/xintent/flammenwerfer/XIntentCardService.kt`](files/Flammenwerfer/app/src/main/java/org/xintent/flammenwerfer/XIntentCardService.kt.md)
@@ -211,8 +214,11 @@ Binary, media, model, lock, and generated artifacts are intentionally not docume
 ### App: tests
 - [`Flammenwerfer/app/src/test/java/org/xintent/flammenwerfer/ExampleUnitTest.kt`](files/Flammenwerfer/app/src/test/java/org/xintent/flammenwerfer/ExampleUnitTest.kt.md)
 - [`Flammenwerfer/app/src/test/java/org/xintent/flammenwerfer/XIntentClientTest.kt`](files/Flammenwerfer/app/src/test/java/org/xintent/flammenwerfer/XIntentClientTest.kt.md)
+- [`Flammenwerfer/app/src/test/java/org/xintent/flammenwerfer/IncomingTransferManagerTest.kt`](files/Flammenwerfer/app/src/test/java/org/xintent/flammenwerfer/IncomingTransferManagerTest.kt.md)
 - [`Flammenwerfer/app/src/androidTest/java/org/xintent/flammenwerfer/ExampleInstrumentedTest.kt`](files/Flammenwerfer/app/src/androidTest/java/org/xintent/flammenwerfer/ExampleInstrumentedTest.kt.md)
 - [`Flammenwerfer/app/src/androidTest/java/org/xintent/flammenwerfer/LiveMigrateEspressoWebTest.kt`](files/Flammenwerfer/app/src/androidTest/java/org/xintent/flammenwerfer/LiveMigrateEspressoWebTest.kt.md)
+- [`Flammenwerfer/app/src/androidTest/java/org/xintent/flammenwerfer/DataTransferInstrumentedTest.kt`](files/Flammenwerfer/app/src/androidTest/java/org/xintent/flammenwerfer/DataTransferInstrumentedTest.kt.md)
+- [`Flammenwerfer/app/src/androidTest/java/org/xintent/flammenwerfer/ProcessTextBibleEspressoTest.kt`](files/Flammenwerfer/app/src/androidTest/java/org/xintent/flammenwerfer/ProcessTextBibleEspressoTest.kt.md)
 
 ### App: ignore rules
 - [`Flammenwerfer/.gitignore`](files/Flammenwerfer/.gitignore.md)
@@ -224,7 +230,9 @@ Binary, media, model, lock, and generated artifacts are intentionally not docume
 - [`tests/test-e2e-pipeline.js`](files/tests/test-e2e-pipeline.js.md)
 - [`tests/test-xblob.js`](files/tests/test-xblob.js.md)
 - [`tests/test-flammenwerfer-dlna.js`](files/tests/test-flammenwerfer-dlna.js.md)
+- [`tests/test_atd_data_transfer.js`](files/tests/test_atd_data_transfer.js.md)
 - [`tests/test_atd_espresso_live_migrate.js`](files/tests/test_atd_espresso_live_migrate.js.md)
+- [`tests/test_atd_process_text_bible.js`](files/tests/test_atd_process_text_bible.js.md)
 - [`tests/test_cool_terminal.js`](files/tests/test_cool_terminal.js.md)
 - [`tests/test_cool_terminal_live_migrate.js`](files/tests/test_cool_terminal_live_migrate.js.md)
 - [`tests/test_fd_rights_python.py`](files/tests/test_fd_rights_python.py.md)
@@ -237,4 +245,4 @@ Binary, media, model, lock, and generated artifacts are intentionally not docume
 - [`tests/test_zero_copy_append_paste.js`](files/tests/test_zero_copy_append_paste.js.md)
 
 ---
-**Total: 197 per-file docs** (excludes binary/media/model/lock/generated artifacts).
+**Total: 205 per-file docs** (excludes binary/media/model/lock/generated artifacts).
