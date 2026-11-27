@@ -7,7 +7,7 @@ import argparse
 parser = argparse.ArgumentParser(description="Generate WAV files from text via TTS engines.")
 parser.add_argument("infile", type=str, nargs="?", help="Input text file")
 parser.add_argument("-o", "--outfile", help="Output WAV path")
-parser.add_argument("--tts", default="reverb", choices=["kokoro", "qwen3", "piper", "reverb"], help="TTS backend")
+parser.add_argument("--tts", default="piper", choices=["kokoro", "qwen3", "piper", "reverb"], help="TTS backend")
 parser.add_argument("--voice", default=None, help="Voice model/preset (or saved .npz/.json voice path for reverb)")
 parser.add_argument("--language", default=None, help="Language code for TTS backends that support it (e.g. en, de, fr, es, it, pl, pt)")
 parser.add_argument("--variant", default="int8", help="Model weight variant (e.g. fp32, fp16, int8, int4 for reverb)")
