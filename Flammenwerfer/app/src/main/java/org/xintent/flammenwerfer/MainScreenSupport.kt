@@ -1,16 +1,269 @@
 package org.xintent.flammenwerfer
 
+import android.Manifest
+import android.app.Activity
+import android.content.ComponentName
 import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.graphics.Rect
+import android.os.Build
+import android.text.Editable
+import android.text.TextWatcher
+import android.view.ActionMode
+import android.view.Gravity
+import android.view.Menu
+import android.view.MenuItem
+import android.view.MotionEvent
+import android.view.View
+import android.widget.EditText
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.AndroidView
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 import org.xintent.flammenwerfer.config.XIntentPreferences
 import org.xintent.flammenwerfer.net.XIntentTransport
+
+class BracketAwareProcessTextEditText(context: Context) : EditText(context) {
+    fun expandBracketSelectionIfNeeded() {
+        val current = text?.toString() ?: return
+        if (current.isEmpty()) return
+        var selStart = selectionStart.coerceIn(0, current.length)
+        var selEnd = selectionEnd.coerceIn(0, current.length)
+        if (selStart > selEnd) {
+            val tmp = selStart
+            selStart = selEnd
+            selEnd = tmp
+        }
+        var openIdx = current.lastIndexOf('[', selStart)
+        var closeIdx = current.indexOf(']', (selEnd - 1).coerceAtLeast(0))
+        if (openIdx == -1 || closeIdx == -1 || openIdx >= closeIdx) {
+            openIdx = current.indexOf('[')
+            closeIdx = if (openIdx != -1) current.indexOf(']', openIdx + 1) else -1
+        }
+        if (openIdx != -1 && closeIdx != -1 && openIdx < closeIdx) {
+            val insideNoNested = !current.substring(openIdx + 1, closeIdx).contains('[')
+            if (insideNoNested) {
+                if (selStart != openIdx || selEnd != closeIdx + 1) {
+                    setSelection(openIdx, closeIdx + 1)
+                }
+                (context as? MainActivity)?.let {
+                    it.lastSelectedStart = openIdx
+                    it.lastSelectedEnd = closeIdx + 1
+                }
+            }
+        }
+    }
+
+    private fun currentSelectedSpanText(): String {
+        expandBracketSelectionIfNeeded()
+        val current = text?.toString().orEmpty()
+        if (current.isEmpty()) return ""
+        val activity = context as? MainActivity
+        var s = minOf(selectionStart, selectionEnd)
+        var e = maxOf(selectionStart, selectionEnd)
+        if (s < 0 || e <= s) {
+            s = activity?.lastSelectedStart ?: 0
+            e = activity?.lastSelectedEnd ?: current.length
+        }
+        s = s.coerceIn(0, current.length)
+        e = e.coerceIn(s, current.length)
+        return if (s < e) current.substring(s, e) else current
+    }
+
+    private fun ensureProcessTextMenuItems(mode: ActionMode?, menu: Menu?) {
+        if (menu == null) return
+        expandBracketSelectionIfNeeded()
+        val pm = context.packageManager
+        val baseIntent = Intent(Intent.ACTION_PROCESS_TEXT).setType("text/plain")
+        val resolveInfos = pm.queryIntentActivities(baseIntent, 0)
+        val existingTitles = mutableSetOf<String>()
+        for (i in 0 until menu.size()) {
+            val item = menu.getItem(i)
+            val title = item.title?.toString().orEmpty()
+            existingTitles.add(title)
+            if (title.startsWith("XIntent Action")) {
+                item.setShowAsAction(MenuItem.SHOW_AS_ACTION_ALWAYS)
+            }
+        }
+        var orderOffset = 1
+        for (info in resolveInfos) {
+            val label = info.loadLabel(pm)?.toString().orEmpty()
+            if (label.isNotBlank() && !existingTitles.contains(label)) {
+                val itemOrder = if (label == "XIntent Action 2") 0 else orderOffset++
+                val added = menu.add(Menu.NONE, Menu.NONE, itemOrder, label)
+                added.setShowAsAction(MenuItem.SHOW_AS_ACTION_ALWAYS)
+                added.setOnMenuItemClickListener {
+                    val selected = currentSelectedSpanText()
+                    if (selected.isNotBlank()) {
+                        val processIntent = Intent(Intent.ACTION_PROCESS_TEXT).apply {
+                            type = "text/plain"
+                            putExtra(Intent.EXTRA_PROCESS_TEXT, selected)
+                            putExtra(Intent.EXTRA_PROCESS_TEXT_READONLY, false)
+                            component = ComponentName(info.activityInfo.packageName, info.activityInfo.name)
+                        }
+                        @Suppress("DEPRECATION")
+                        (context as? MainActivity)?.startActivityForResult(
+                            processIntent,
+                            MainActivity.PROCESS_TEXT_REQUEST_CODE,
+                        )
+                    }
+                    mode?.finish()
+                    true
+                }
+            }
+        }
+    }
+
+    private fun wrapActionModeCallback(delegate: ActionMode.Callback?): ActionMode.Callback? {
+        if (delegate == null) return null
+        return object : ActionMode.Callback2() {
+            override fun onCreateActionMode(mode: ActionMode?, menu: Menu?): Boolean {
+                expandBracketSelectionIfNeeded()
+                val res = delegate.onCreateActionMode(mode, menu)
+                ensureProcessTextMenuItems(mode, menu)
+                return res
+            }
+
+            override fun onPrepareActionMode(mode: ActionMode?, menu: Menu?): Boolean {
+                expandBracketSelectionIfNeeded()
+                val res = delegate.onPrepareActionMode(mode, menu)
+                ensureProcessTextMenuItems(mode, menu)
+                return res
+            }
+
+            override fun onActionItemClicked(mode: ActionMode?, item: MenuItem?): Boolean {
+                expandBracketSelectionIfNeeded()
+                val title = item?.title?.toString().orEmpty()
+                if (title.startsWith("XIntent Action")) {
+                    val selected = currentSelectedSpanText()
+                    val intent = item?.intent
+                    if (intent != null && selected.isNotBlank()) {
+                        intent.putExtra(Intent.EXTRA_PROCESS_TEXT, selected)
+                        intent.putExtra(Intent.EXTRA_PROCESS_TEXT_READONLY, false)
+                    }
+                }
+                return delegate.onActionItemClicked(mode, item)
+            }
+
+            override fun onDestroyActionMode(mode: ActionMode?) {
+                delegate.onDestroyActionMode(mode)
+            }
+
+            override fun onGetContentRect(mode: ActionMode?, view: View?, outRect: Rect?) {
+                if (delegate is ActionMode.Callback2) {
+                    delegate.onGetContentRect(mode, view, outRect)
+                } else {
+                    super.onGetContentRect(mode, view, outRect)
+                }
+            }
+        }
+    }
+
+    override fun onSelectionChanged(selStart: Int, selEnd: Int) {
+        super.onSelectionChanged(selStart, selEnd)
+        if (selStart != selEnd) {
+            (context as? MainActivity)?.let {
+                it.lastSelectedStart = minOf(selStart, selEnd)
+                it.lastSelectedEnd = maxOf(selStart, selEnd)
+            }
+        }
+    }
+
+    override fun onTouchEvent(event: MotionEvent?): Boolean {
+        val handled = super.onTouchEvent(event)
+        if (event?.actionMasked == MotionEvent.ACTION_UP) {
+            expandBracketSelectionIfNeeded()
+        }
+        return handled
+    }
+
+    override fun performLongClick(): Boolean {
+        if (!hasFocus()) requestFocus()
+        expandBracketSelectionIfNeeded()
+        val handled = super.performLongClick()
+        expandBracketSelectionIfNeeded()
+        return handled
+    }
+
+    override fun startActionMode(callback: ActionMode.Callback?, type: Int): ActionMode? {
+        expandBracketSelectionIfNeeded()
+        return super.startActionMode(wrapActionModeCallback(callback), type)
+    }
+
+    override fun startActionMode(callback: ActionMode.Callback?): ActionMode? {
+        expandBracketSelectionIfNeeded()
+        return super.startActionMode(wrapActionModeCallback(callback))
+    }
+}
+
+@Composable
+fun ProcessTextScratchpadSection(
+    testText: String,
+    onTestTextChange: (String) -> Unit,
+) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    DisposableEffect(context) {
+        val activity = context as? MainActivity
+        activity?.onProcessTextReplaced = { updated ->
+            onTestTextChange(updated)
+        }
+        onDispose {
+            if (activity?.onProcessTextReplaced != null) {
+                activity.onProcessTextReplaced = null
+            }
+        }
+    }
+
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
+    ) {
+        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text("📖 Long-Tap PROCESS_TEXT Textbox (Action 1 / 2 / 3)", style = MaterialTheme.typography.titleSmall)
+            AndroidView(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 72.dp),
+                factory = { ctx ->
+                    BracketAwareProcessTextEditText(ctx).apply {
+                        id = android.R.id.edit
+                        tag = "process_text_edit_box"
+                        gravity = Gravity.TOP or Gravity.START
+                        minLines = 2
+                        textSize = 15f
+                        setText(testText)
+                        (ctx as? MainActivity)?.processTextEditBox = this
+                        addTextChangedListener(object : TextWatcher {
+                            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+                            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
+                            override fun afterTextChanged(s: Editable?) {
+                                val updated = s?.toString().orEmpty()
+                                onTestTextChange(updated)
+                            }
+                        })
+                    }
+                },
+                update = { editText ->
+                    val current = editText.text?.toString().orEmpty()
+                    if (current != testText) {
+                        val selStart = editText.selectionStart
+                        val selEnd = editText.selectionEnd
+                        editText.setText(testText)
+                        if (selStart in 0..testText.length && selEnd in 0..testText.length) {
+                            editText.setSelection(selStart, selEnd)
+                        }
+                    }
+                },
+            )
+        }
+    }
+}
 
 @Composable
 fun RoutingModeSelector(
@@ -135,6 +388,11 @@ private fun toggleWebSocketConnection(context: Context, state: XIntentTransport.
     if (state == XIntentTransport.WebSocketState.CONNECTED || state == XIntentTransport.WebSocketState.CONNECTING) {
         XIntentTransport.disconnectWebSocket(context)
     } else {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) {
+            (context as? Activity)?.requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 102)
+        }
         XIntentClient.connectWebSocket(context)
     }
 }
@@ -249,12 +507,15 @@ fun TestIntentForwardingSection(
     fun sendTextIntent(targetApp: String) {
         if (testText.isBlank()) return
         runAsyncIntent {
-            XIntentDispatcher.sendTextProcessIntent(
+            val res = XIntentDispatcher.sendTextProcessIntent(
                 context = context,
                 text = testText,
                 targetApp = targetApp,
                 canReplace = canReplace,
             )
+            if (canReplace && res.replacementText.isNotBlank()) {
+                onTestTextChange(res.replacementText)
+            }
         }
     }
 
@@ -319,7 +580,14 @@ fun TestIntentForwardingSection(
     )
     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         Button(
-            onClick = { runAsyncIntent { XIntentDispatcher.sendBridgePeerIntent(context, peerHost) } },
+            onClick = {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                    context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+                ) {
+                    (context as? Activity)?.requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 102)
+                }
+                runAsyncIntent { XIntentDispatcher.sendBridgePeerIntent(context, peerHost) }
+            },
             enabled = !isSending && peerHost.isNotBlank(),
             modifier = Modifier.weight(1f),
         ) {

@@ -81,7 +81,6 @@ id = "$advertisedName"
 "ui.TextToSpeech" = true
 "fs.PickFile" = true
 "fs.SendTo" = true
-"fs.SaveAs" = true
 "xhtml.LoadCard" = true
 "xhtml.LiveMigrate" = true
 "sys.LiveMigrate" = true

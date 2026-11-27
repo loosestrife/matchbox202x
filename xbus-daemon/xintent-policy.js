@@ -46,7 +46,7 @@ function matchesAppIdOrPkg(appObj, targetAppId, targetPkg) {
   );
 }
 
-function selectTargetServiceEntry(registryEntries, windowRegistry, intent, targetAppId) {
+function selectTargetServiceEntry(registryEntries, windowRegistry, intent, targetAppId, lighterEntries = []) {
   if (!targetAppId) return registryEntries[0];
   const { targetHost, targetPkg } = parseHostQualifiedAppId(targetAppId);
 
@@ -95,6 +95,16 @@ function selectTargetServiceEntry(registryEntries, windowRegistry, intent, targe
       logger.info(`[intent-router] PolicyEngine matched target app '${targetAppId}' to windowRegistry window (${widString(numWid)})`);
       return { wid: numWid, matchboxToml };
     }
+  }
+  const hasLaunchableMatch = Array.isArray(lighterEntries) && lighterEntries.some(
+    (e) =>
+      e.packageName === targetAppId ||
+      e.name === targetAppId ||
+      (Boolean(targetPkg) && (e.packageName === targetPkg || e.name === targetPkg))
+  );
+  if (hasLaunchableMatch) {
+    logger.info(`[intent-router] Target app '${targetAppId}' is not running yet but is launchable via lighter for ${intent}`);
+    return null;
   }
   return registryEntries[0];
 }
@@ -197,8 +207,16 @@ async function evaluateRoutePolicy(ctx) {
 
   const targetAppId = routeDecision?.targetApp || parsedPayload?.app || parsedPayload?.targetApp;
   if (registryEntries.length > 0) {
-    const selectedEntry = selectTargetServiceEntry(registryEntries, windowRegistry, intent, targetAppId);
-    return { status: 'matched', selectedEntry, targetAppId };
+    const selectedEntry = selectTargetServiceEntry(
+      registryEntries,
+      windowRegistry,
+      intent,
+      targetAppId,
+      ctx.lighterRegistry?.[intent] || []
+    );
+    if (selectedEntry) {
+      return { status: 'matched', selectedEntry, targetAppId };
+    }
   }
 
   return await queueAndLaunchService({ ...ctx, actionStr, targetAppId });

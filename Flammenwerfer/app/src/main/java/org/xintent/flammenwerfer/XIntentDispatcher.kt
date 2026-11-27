@@ -165,6 +165,8 @@ object XIntentDispatcher {
                 if (XIntentPreferences.isLocalAudioEnabled(context)) handleWsAudioControl(webSocket, json, txId)
             "ui.TextToSpeech" ->
                 if (XIntentPreferences.isLocalTtsEnabled(context)) handleWsTts(webSocket, json, txId)
+            "ui.Copy", "fs.SendTo" ->
+                handleWsDataTransfer(webSocket, json, txId, intentName, context)
             "sys.LiveMigrate", "xhtml.LiveMigrate", "xhtml.LoadCard" ->
                 handleWsLiveMigrateOrLoadCard(webSocket, json, txId, intentName, context)
             "sys.LiveMigrateComplete" ->
@@ -287,6 +289,47 @@ object XIntentDispatcher {
         XIntentLogManager.addLog("[ui.TextToSpeech 🗣️] Sent ui.TextToSpeechResponse for txId $txId over WebSocket")
     }
 
+    private fun handleWsDataTransfer(
+        webSocket: WebSocket,
+        json: JSONObject,
+        txId: Int,
+        intentName: String,
+        context: Context,
+    ) {
+        val request = IncomingTransferManager.enqueueIncomingTransfer(context.applicationContext, intentName, json)
+        val posted = IncomingTransferManager.showTransferNotification(context.applicationContext, request)
+        val sizeStr = IncomingTransferManager.formatFileSize(request.effectiveSizeBytes)
+        val details = buildString {
+            append(request.effectiveFileName)
+            append(" (")
+            append(request.effectiveMimeType)
+            if (sizeStr.isNotBlank()) append(", $sizeStr")
+            if (!request.dataBlobHex.isNullOrBlank()) append(", blob=${request.dataBlobHex}")
+            append(")")
+        }
+        XIntentLogManager.addLog("[$intentName 📥] Data transfer request: $details -> notification ${if (posted) "posted" else "blocked"}")
+
+        if (txId != 0) {
+            val responseEvent = when (intentName) {
+                "ui.Copy" -> "ui.CopyResponse"
+                "fs.SaveAs" -> "fs.SaveAsResponse"
+                "fs.SendTo" -> "fs.SendToResponse"
+                else -> "${intentName}Response"
+            }
+            val resObj = JSONObject().apply {
+                put("event", responseEvent)
+                put("intent", responseEvent)
+                put("status", "ok")
+                put("message", if (posted) "Data transfer notification posted on Android" else "Data transfer queued on Android")
+                put("transferId", request.transferId)
+                put("disposition", "final")
+                put("controlWord", 2)
+                put("txId", txId)
+            }
+            webSocket.send(resObj.toString())
+        }
+    }
+
     suspend fun sendTextProcessIntent(
         context: Context,
         text: String,
@@ -322,11 +365,32 @@ object XIntentDispatcher {
         }
     }
 
-    suspend fun sendBridgePeerIntent(context: Context, peerHost: String): XIntentClient.Result =
-        sendBridgeControlIntent(context, "Peer", peerHost, "Peering", "Peered")
+    suspend fun sendBridgePeerIntent(context: Context, peerHost: String): XIntentClient.Result {
+        val result = sendBridgeControlIntent(context, "Peer", peerHost, "Peering", "Peered")
+        if (result.success) {
+            withContext(Dispatchers.Main) {
+                if (XIntentTransport.webSocketState == XIntentTransport.WebSocketState.CONNECTED) {
+                    XIntentTransport.activeWebSocket?.let { ws ->
+                        XIntentTransport.sendBridgeAdvertise(context.applicationContext, ws)
+                    }
+                } else {
+                    XIntentClient.connectWebSocket(context.applicationContext)
+                }
+            }
+        }
+        return result
+    }
 
-    suspend fun sendBridgeUnpeerIntent(context: Context, peerHost: String): XIntentClient.Result =
-        sendBridgeControlIntent(context, "Unpeer", peerHost, "Unpeering", "Unpeered")
+    suspend fun sendBridgeUnpeerIntent(context: Context, peerHost: String): XIntentClient.Result {
+        withContext(Dispatchers.Main) {
+            if (XIntentTransport.webSocketState == XIntentTransport.WebSocketState.CONNECTED ||
+                XIntentTransport.webSocketState == XIntentTransport.WebSocketState.CONNECTING
+            ) {
+                XIntentTransport.disconnectWebSocket(context.applicationContext)
+            }
+        }
+        return sendBridgeControlIntent(context, "Unpeer", peerHost, "Unpeering", "Unpeered")
+    }
 
     private suspend fun sendBridgeControlIntent(
         context: Context,
@@ -343,6 +407,11 @@ object XIntentDispatcher {
             val payload = JSONObject().apply {
                 put("event", "bridge.$action")
                 put("peerHost", peerHost)
+                put("app", XIntentPreferences.getAdvertisedName(context))
+                if (action == "Peer") {
+                    put("manifest", XIntentPreferences.getManifest(context))
+                    put("udpPort", XIntentPreferences.getUdpPort(context))
+                }
             }
             val res = executeJsonPost(fullUrl, payload, connectTimeoutMs = 5000, readTimeoutMs = 5000)
             if (res.isSuccess) {

@@ -12,7 +12,7 @@ The xbus-daemon is the "Busmaster" of matchbox202x: a single-instance X11 client
 - `xbus-daemon/xblob-ops.js` — The XBlob registry data plane: `xblobRegistry` state plus create/grant/unlink/transfer/migrate/NAT-alias ops.
 - `xbus-daemon/xblob-gc.js` — XBlob garbage collection and `XBLOB_DESTRUCTOR_V0` destructor notify; defines client identity via the XID resource-mask.
 - `xbus-daemon/xintent-registry.js` — Service-discovery registry: parses `MATCHBOX_TOML` / `SERVICE_MANIFEST_TOML` into intent/lighter/window/audio registries.
-- `xbus-daemon/xintent-policy.js` — Routing-policy evaluator: consults XSecure, selects the target service window (incl. `host:app`), and launches lighter services when none is registered.
+- `xbus-daemon/xintent-policy.js` — Routing-policy evaluator: consults XSecure, selects the target service window (incl. `host:app`), and queues + launches a lighter service when no running window matches — including a requested target that is launchable via lighter but not yet running.
 - `xbus-daemon/xintent-cleanup.js` — Destroyed-window cleanup: prunes registries, cancels/closes channels, re-forwards orphaned intents.
 - `xbus-daemon/toml-parser.js` — Builds the aggregate service TOML digest, publishes it as a router-window property, and does the initial full-tree window scan.
 - `xbus-daemon/xaudio.js` — XAudio handler: enumerates audio outputs and routes play/control frames to the session's active XAudioSink window.
@@ -38,3 +38,4 @@ The xbus-daemon is the "Busmaster" of matchbox202x: a single-instance X11 client
 - Migration acks (`sys.ChannelRedirectResponse` / `sys.XBlobTransferredResponse`) time out at 800 ms and resolve `{ timedOut: true }` rather than throwing.
 - The aggregate service digest is published as a `STRING` property (`AGGREGATE_TOML`) on the router window so the live system is inspectable with `xprops`.
 - `XBLOB_CREATE_RESPONSE_V0` is the one frame the daemon writes by hand: a raw 32-byte `X.SendEvent` buffer (blobId at offset 16, cookie at 20) rather than the normal `XClientMessage` helper, so those offsets are load-bearing.
+- A requested target app that is launchable via lighter but not yet running does not fall back to the first registered service: `selectTargetServiceEntry` returns no match, so the frame is queued and a `sys.Launch` fires to start the app.

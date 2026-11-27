@@ -4,7 +4,7 @@
 The Android application manifest for Flammenwerfer. It declares the app's permissions, the `<application>` configuration, and every activity, provider, and service the app exposes — the surfaces through which the phone is "hung" off the X session.
 
 ## Role in the architecture
-This is the component wiring for the Android bridge app: it registers the UI activities (launcher, XIntent Web Card display, media playback, send-to, process-text), the two `DocumentsProvider`s that expose phone files to the "XIntent Desktop" SAF namespace, the TTS engine service that makes the phone a `ui.TextToSpeech` sink, and the `mediaPlayback` foreground service for XAUDIO. Together these are how the app advertises capabilities (ui.Copy, ui.Paste, ui.TextToSpeech, fs.*, xhtml.*, sys.LiveMigrate, XAudioSink) to the session.
+This is the component wiring for the Android bridge app: it registers the UI activities (launcher, XIntent Web Card display, incoming data transfer, media playback, send-to, process-text), the two `DocumentsProvider`s that expose phone files to the "XIntent Desktop" SAF namespace, the TTS engine service that makes the phone a `ui.TextToSpeech` sink, and the `mediaPlayback` foreground service for XAUDIO. Together these are how the app advertises capabilities (ui.Copy, ui.Paste, ui.TextToSpeech, fs.*, xhtml.*, sys.LiveMigrate, XAudioSink) to the session.
 
 ## Key exports / API
 - Permissions: `INTERNET`, `WAKE_LOCK`, `CHANGE_WIFI_STATE`, `FOREGROUND_SERVICE`, `FOREGROUND_SERVICE_MEDIA_PLAYBACK`, `POST_NOTIFICATIONS`
@@ -12,6 +12,7 @@ This is the component wiring for the Android bridge app: it registers the UI act
 - Activities:
   - `.MainActivity` — exported, `MAIN`/`LAUNCHER` intent filter (app launcher)
   - `.CardsActivity` — exported, label "XIntent Web Card" (displays XHTML cards in a WebView)
+  - `.DataTransferActivity` — not exported, label "Incoming Data Transfer", `launchMode="singleTop"` (receiver screen for files the desktop sends via `ui.Copy` / `fs.SendTo`)
   - `.ProcessTextActivity` — not exported, `Theme.ProcessTextTranslucent` (text-processing action target)
   - `.PlayMediaActivity` — exported, label "XIntent Play On...", `VIEW` + `SEND` intent filters for `video/*` and `audio/*`
   - `.SendIntentActivity` — exported, label "Flammenwerfer Send To", `GET_CONTENT` ("XIntent Desktop (Pick)"), `SEND`, `SEND_MULTIPLE` intent filters for `*/*`
@@ -26,7 +27,7 @@ This is the component wiring for the Android bridge app: it registers the UI act
 
 ## Dependencies
 - Imports (resources): `@xml/data_extraction_rules`, `@xml/backup_rules`, `@xml/network_security_config`, `@xml/file_paths`, `@mipmap/ic_launcher`, `@mipmap/ic_launcher_round`, `@string/app_name`, `@style/Theme.Flammenwerfer`, `@style/Theme.ProcessTextTranslucent`.
-- Imports (Kotlin): `.MainActivity`, `.CardsActivity`, `.ProcessTextActivity`, `.PlayMediaActivity`, `.SendIntentActivity`, `.XIntentDocumentsProvider`, `.XIntentHoldOpenDocumentsProvider`, `.XIntentTextToSpeechService`, `.XIntentCardService` (all in `app/src/main/java/org/xintent/flammenwerfer/`).
+- Imports (Kotlin): `.MainActivity`, `.CardsActivity`, `.DataTransferActivity`, `.ProcessTextActivity`, `.PlayMediaActivity`, `.SendIntentActivity`, `.XIntentDocumentsProvider`, `.XIntentHoldOpenDocumentsProvider`, `.XIntentTextToSpeechService`, `.XIntentCardService` (all in `app/src/main/java/org/xintent/flammenwerfer/`).
 - Used by: the Android build system (merged into the final APK); the entries are the contract between the OS and the app's components.
 
 ## Notes
@@ -34,3 +35,4 @@ This is the component wiring for the Android bridge app: it registers the UI act
 - `XIntentTextToSpeechService` is a full TTS engine (`BIND_TTS_SERVICE`) — the phone is advertised as a `ui.TextToSpeech` / `XAudioSink` capability to the session, not just a player.
 - The three `ProcessTextAction` aliases exist so the app can register multiple distinct "XIntent Action N" text actions against the same underlying activity; the manifest comments them as defined in reverse order "due to a binder mistake" — preserve that ordering if editing.
 - `PlayMediaActivity` is reachable as a `VIEW`/`SEND` target for all audio/video, i.e. it is the "Play On..." chooser entry point for XAUDIO playback.
+- `DataTransferActivity` is the internal destination for incoming desktop→phone data transfers: `IncomingTransferManager` posts a notification whose action starts it (with the transfer extras and `FLAG_ACTIVITY_CLEAR_TOP`), and `singleTop` + its `onNewIntent` re-deliver a newer transfer to the already-open screen; it is not exported, so only the app can launch it.

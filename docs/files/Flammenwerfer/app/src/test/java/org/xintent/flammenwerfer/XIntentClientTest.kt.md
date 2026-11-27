@@ -8,7 +8,7 @@ Host-side JUnit 4 unit test for the `XIntentClient` object — the central facad
 
 ## Key exports / API
 - Class `XIntentClientTest` (package `org.xintent.flammenwerfer`), 10 test cases:
-  - `testDefaultConstants()` — `XIntentClient.DEFAULT_SERVER_URL` equals `"http://10.0.2.2:12345"` (Android emulator host-loopback to the bridge port 12345); `FLAMMENWERFER_MANIFEST` is non-null and contains `[computer]`, `[app]`, `id =`, and the intent flags `"ui.TextToSpeech" = true`, `"xhtml.LoadCard" = true`, `"xhtml.LiveMigrate" = true`, `"sys.LiveMigrate" = true`.
+  - `testDefaultConstants()` — `XIntentClient.DEFAULT_SERVER_URL` equals `"http://10.0.2.2:12345"` (Android emulator host-loopback to the bridge port 12345); `FLAMMENWERFER_MANIFEST` is non-null and contains `[computer]`, `[app]`, `id =`, and the intent flags `"ui.Copy" = true`, `"fs.SendTo" = true`, `"ui.TextToSpeech" = true`, `"xhtml.LoadCard" = true`, `"xhtml.LiveMigrate" = true`, `"sys.LiveMigrate" = true`.
   - `testLogHistoryAndBuffer()` — after `XIntentClient.addLog("[TEST] Automated Unit Test Log Entry")`, `getLogHistory()` contains that entry.
   - `testUnlinkXBlobHandlesBlankAndInvalid()` — `unlinkXBlob("http://localhost:12345", 0L)` and `(..., -1L)` return safely without throwing for non-positive u32 blob IDs.
   - `testDataBlobRegexExtraction()` — from a sample event text `{"payloadBlob":30356,"dataBlob":30355,"messageType":"XINTENT_EVENT_V0"}`, the data-blob regex (case-insensitive, matches `X-Attached-Blob-Id`/`X-Blob-Id`/`data_blob`/`dataBlob` keys with `:` or `=`) yields exactly 1 match, and `XIntentClient.parseBlobId` of it is `30355L` (the `dataBlob`, not `payloadBlob`).

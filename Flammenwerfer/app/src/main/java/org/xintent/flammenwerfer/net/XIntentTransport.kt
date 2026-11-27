@@ -65,11 +65,13 @@ object XIntentTransport {
                 .hostnameVerifier { _, _ -> true }
                 .connectTimeout(10, TimeUnit.SECONDS)
                 .readTimeout(0, TimeUnit.SECONDS)
+                .pingInterval(25, TimeUnit.SECONDS)
                 .build()
         } catch (e: Exception) {
             OkHttpClient.Builder()
                 .connectTimeout(10, TimeUnit.SECONDS)
                 .readTimeout(0, TimeUnit.SECONDS)
+                .pingInterval(25, TimeUnit.SECONDS)
                 .build()
         }
     }
@@ -187,16 +189,29 @@ object XIntentTransport {
     }
 
     private var wsIdleJob: Job? = null
+    private var wsReconnectJob: Job? = null
+    @Volatile
+    private var manualDisconnectRequested = false
+    private var reconnectAttempt = 0
+    private var lastRawBytesCallback: ((WebSocket, ByteArray, Context) -> Unit)? = null
 
     fun resetWsIdleTimer(context: Context, onDisconnect: () -> Unit) {
+        // Keep WebSocket alive while connected (e.g. behind Tailscale/NAT where UDP wake cannot reach phone)
         wsIdleJob?.cancel()
-        wsIdleJob = CoroutineScope(Dispatchers.IO).launch {
-            delay(60000) // 60s idle timeout
-            if (webSocketState == WebSocketState.CONNECTED) {
-                XIntentLogManager.addLog("[WebSocket ⏱] Idle timeout (60s without traffic). Closing WebSocket to maintain 0 active WebSockets.")
-                withContext(Dispatchers.Main) {
-                    onDisconnect()
-                }
+        wsIdleJob = null
+    }
+
+    private fun scheduleReconnect(context: Context) {
+        if (manualDisconnectRequested) return
+        val callback = lastRawBytesCallback ?: return
+        wsReconnectJob?.cancel()
+        val delayMs = (2000L * (1 shl reconnectAttempt.coerceAtMost(4))).coerceAtMost(30000L)
+        reconnectAttempt++
+        wsReconnectJob = CoroutineScope(Dispatchers.IO).launch {
+            XIntentLogManager.addLog("[WebSocket 🔄] Reconnecting in ${delayMs / 1000}s (attempt #$reconnectAttempt)...")
+            delay(delayMs)
+            if (!manualDisconnectRequested && webSocketState != WebSocketState.CONNECTED && webSocketState != WebSocketState.CONNECTING) {
+                connectWebSocket(context.applicationContext, callback)
             }
         }
     }
@@ -211,7 +226,7 @@ object XIntentTransport {
                 put("manifest", manifest)
             }
             webSocket.send(advertiseJson.toString())
-            XIntentLogManager.addLog("[bridge.Advertise] Advertised $advertisedName capabilities (ui.Copy, ui.Paste, ui.TextToSpeech, fs.PickFile, fs.SaveAs, XAudioNode)")
+            XIntentLogManager.addLog("[bridge.Advertise] Advertised $advertisedName capabilities (ui.Copy, ui.Paste, ui.TextToSpeech, fs.PickFile, fs.SendTo, XAudioNode)")
             Log.i(TAG, "Sent bridge.Advertise over WebSocket for $advertisedName")
         } catch (e: Exception) {
             Log.e(TAG, "Error sending bridge.Advertise", e)
@@ -239,9 +254,13 @@ object XIntentTransport {
         if (webSocketState == WebSocketState.CONNECTED || webSocketState == WebSocketState.CONNECTING) {
             return
         }
+        manualDisconnectRequested = false
+        wsReconnectJob?.cancel()
+        lastRawBytesCallback = onRawBytesReceived
 
-        val httpUrl = XIntentPreferences.getServerUrl(context)
-        val advertisedName = XIntentPreferences.getAdvertisedName(context)
+        val appCtx = context.applicationContext
+        val httpUrl = XIntentPreferences.getServerUrl(appCtx)
+        val advertisedName = XIntentPreferences.getAdvertisedName(appCtx)
         val wsUrl = httpUrl.replace("http://", "ws://").replace("https://", "wss://") + "/xaudio?XAudioSink=$advertisedName"
 
         XIntentLogManager.addLog("[WebSocket] Connecting to Remote Intents at $wsUrl...")
@@ -254,19 +273,19 @@ object XIntentTransport {
 
         activeWebSocket = okHttpClient.newWebSocket(request, object : WebSocketListener() {
             override fun onOpen(webSocket: WebSocket, response: Response) {
+                reconnectAttempt = 0
                 Log.i(TAG, "WebSocket connected to $wsUrl with message-http subprotocol")
                 XIntentLogManager.addLog("[WebSocket 🟢] Connected to $wsUrl (message-http)")
                 updateWebSocketState(WebSocketState.CONNECTED)
-                sendBridgeAdvertise(context, webSocket)
-                resetWsIdleTimer(context) { disconnectWebSocket() }
+                sendBridgeAdvertise(appCtx, webSocket)
             }
 
             override fun onMessage(webSocket: WebSocket, text: String) {
-                onRawBytesReceived(webSocket, text.toByteArray(Charsets.UTF_8), context)
+                onRawBytesReceived(webSocket, text.toByteArray(Charsets.UTF_8), appCtx)
             }
 
             override fun onMessage(webSocket: WebSocket, bytes: ByteString) {
-                onRawBytesReceived(webSocket, bytes.toByteArray(), context)
+                onRawBytesReceived(webSocket, bytes.toByteArray(), appCtx)
             }
 
             override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
@@ -278,6 +297,9 @@ object XIntentTransport {
             override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
                 Log.i(TAG, "WebSocket closed $code: $reason")
                 updateWebSocketState(WebSocketState.DISCONNECTED)
+                if (!manualDisconnectRequested) {
+                    scheduleReconnect(appCtx)
+                }
             }
 
             override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
@@ -294,11 +316,20 @@ object XIntentTransport {
                 }
                 XIntentLogManager.addLog("[WebSocket 🔴] Connection failed: $details")
                 updateWebSocketState(WebSocketState.ERROR)
+                if (!manualDisconnectRequested) {
+                    scheduleReconnect(appCtx)
+                }
             }
         })
     }
 
     fun disconnectWebSocket(context: Context? = null) {
+        manualDisconnectRequested = true
+        wsReconnectJob?.cancel()
+        wsReconnectJob = null
+        wsIdleJob?.cancel()
+        wsIdleJob = null
+        reconnectAttempt = 0
         XIntentLogManager.addLog("[WebSocket ⏹] Disconnecting...")
         activeWebSocket?.let { ws ->
             if (context != null) {

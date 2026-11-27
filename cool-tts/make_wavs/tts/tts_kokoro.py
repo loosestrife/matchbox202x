@@ -30,10 +30,10 @@ class KokoroTTS:
   def get_sample_generator(self, text: str) -> bool:
     return self.kokoro.create_stream(
       text,
-      voice=conf.voice,
+      voice=conf.voice or "af_nova",
       speed=conf.speed,
       lang="en-us"
     )
 
   def generate_samples(self, text: str) -> bool:
-    return self.kokoro.create(text, voice=conf.voice, speed=conf.speed, lang="en-us")
+    return self.kokoro.create(text, voice=conf.voice or "af_nova", speed=conf.speed, lang="en-us")

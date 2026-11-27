@@ -2,6 +2,7 @@ package org.xintent.flammenwerfer
 
 import android.content.Intent
 import android.os.Bundle
+import android.widget.EditText
 import android.widget.Toast
 import androidx.activity.*
 import androidx.activity.compose.setContent
@@ -21,8 +22,19 @@ import org.xintent.flammenwerfer.net.XIntentTransport
 import org.xintent.flammenwerfer.ui.theme.FlammenwerferTheme
 
 class MainActivity : ComponentActivity() {
+    companion object {
+        var instance: MainActivity? = null
+        const val PROCESS_TEXT_REQUEST_CODE = 100
+    }
+
+    var processTextEditBox: EditText? = null
+    var lastSelectedStart: Int = 0
+    var lastSelectedEnd: Int = 0
+    var onProcessTextReplaced: ((String) -> Unit)? = null
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        instance = this
         enableEdgeToEdge()
         setContent {
             FlammenwerferTheme {
@@ -31,6 +43,39 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
+    }
+
+    @Suppress("DEPRECATION")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == PROCESS_TEXT_REQUEST_CODE && resultCode == RESULT_OK && data != null) {
+            val replacement = data.getCharSequenceExtra(Intent.EXTRA_PROCESS_TEXT)?.toString().orEmpty()
+            val editBox = processTextEditBox
+            if (replacement.isNotBlank() && editBox != null) {
+                val currentText = editBox.text?.toString().orEmpty()
+                if (!currentText.contains(replacement.trim())) {
+                    val selStart = editBox.selectionStart.takeIf { it >= 0 } ?: lastSelectedStart
+                    val selEnd = editBox.selectionEnd.takeIf { it >= 0 } ?: lastSelectedEnd
+                    val start = minOf(selStart, selEnd).coerceIn(0, currentText.length)
+                    val end = maxOf(selStart, selEnd).coerceIn(start, currentText.length)
+                    if (start < end) {
+                        editBox.text.replace(start, end, replacement)
+                    } else if (lastSelectedStart < lastSelectedEnd && lastSelectedEnd <= currentText.length) {
+                        editBox.text.replace(lastSelectedStart, lastSelectedEnd, replacement)
+                    } else {
+                        editBox.setText(replacement)
+                    }
+                }
+                onProcessTextReplaced?.invoke(editBox.text?.toString().orEmpty())
+            }
+        }
+    }
+
+    override fun onDestroy() {
+        if (instance == this) instance = null
+        processTextEditBox = null
+        onProcessTextReplaced = null
+        super.onDestroy()
     }
 }
 
@@ -118,6 +163,11 @@ fun MainScreen(modifier: Modifier = Modifier) {
                 )
             }
         }
+
+        ProcessTextScratchpadSection(
+            testText = testText,
+            onTestTextChange = { testText = it },
+        )
 
         Text("Configuration & App Targets", style = MaterialTheme.typography.titleMedium)
 

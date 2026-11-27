@@ -211,6 +211,49 @@ const routeIntent = async (req, res) => {
   const targetApp = payload.app;
   const senderWin = server.parseWindowId(req.headers['x-card-window'] || payload.cardWin) || clientWin;
 
+  if (intent === 'bridge.Peer' && payload.app && payload.manifest) {
+    const appName = payload.app;
+    const clientIp = (req.socket?.remoteAddress || '').replace(/^.*:/, '') || null;
+    if (clientIp) server.lastKnownDeviceIps[appName] = clientIp;
+    const existing = server.deviceProxyWindows[appName];
+    const proxyWin = existing?.wid || (await xintent.createClientWindow(X, root, appName));
+    const widHex = xintent.widString(proxyWin);
+    const deviceRecord = {
+      wid: proxyWin,
+      widHex,
+      appName,
+      xaudioSink: appName,
+      clientIp,
+      updatedAt: Date.now(),
+    };
+    server.deviceProxyWindows[appName] = deviceRecord;
+    server.proxyWindowToDevice[widHex] = appName;
+    await X.ChangeProperty(
+      0,
+      proxyWin,
+      xintent.atoms.MATCHBOX_TOML,
+      xintent.atoms.STRING,
+      8,
+      Buffer.from(payload.manifest, 'utf8')
+    );
+    logger.info(`[bridge.Peer] Registered proxy window ${widHex} for '${appName}' (IP: ${clientIp || 'unknown'})`);
+    res.setHeader('Matchbox-Bridge', '1.0');
+    return res.status(200).json({ status: 'ok', intent, app: appName, wid: widHex });
+  }
+
+  if (intent === 'bridge.Unpeer' && payload.app) {
+    const appName = payload.app;
+    const existing = server.deviceProxyWindows[appName];
+    if (existing?.wid) {
+      delete server.proxyWindowToDevice[existing.widHex];
+      delete server.deviceProxyWindows[appName];
+      try { X.DestroyWindow(existing.wid); } catch (_) {}
+      logger.info(`[bridge.Unpeer] Destroyed proxy window ${existing.widHex} for '${appName}'`);
+    }
+    res.setHeader('Matchbox-Bridge', '1.0');
+    return res.status(200).json({ status: 'ok', intent, app: appName });
+  }
+
   if (
     intent === 'sys.BeginLiveMigrate' ||
     intent === 'sys.LiveMigrate' ||

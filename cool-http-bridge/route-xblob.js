@@ -88,6 +88,14 @@ function wantsRawHttpBlobResponse(req) {
   return rawTypes.some((t) => acceptHeader.includes(t));
 }
 
+function formatContentDisposition(disposition, rawName) {
+  const asciiFallback = String(rawName)
+    .replace(/[\r\n"\\]/g, '_')
+    .replace(/[^\x20-\x7E]/g, '_');
+  const encodedUtf8 = encodeURIComponent(String(rawName));
+  return `${disposition}; filename="${asciiFallback}"; filename*=UTF-8''${encodedUtf8}`;
+}
+
 function tryPipeFdStream(res, blobData, mimeType, isStream, hexBlobId, senderWin = 0) {
   const bodyPayload = blobData.data !== undefined ? blobData.data : blobData;
   const isNumericFd = typeof bodyPayload === 'number' && bodyPayload >= 0;
@@ -103,7 +111,7 @@ function tryPipeFdStream(res, blobData, mimeType, isStream, hexBlobId, senderWin
     'Cache-Control': 'no-cache, no-store, must-revalidate, no-transform',
     'Matchbox-Bridge': '1.0',
   };
-  if (blobData.name) headers['Content-Disposition'] = `inline; filename="${blobData.name}"`;
+  if (blobData.name) headers['Content-Disposition'] = formatContentDisposition('attachment', blobData.name);
   if (!isStream && blobData.size !== undefined) headers['Content-Length'] = blobData.size;
   res.writeHead(200, headers);
   const readStream = isNumericFd
@@ -159,7 +167,7 @@ function sendRawHttpBlob(req, res, blobData, hexBlobId, senderWin = 0) {
     res.setHeader('Content-Encoding', 'fd-rights');
   }
   if (blobData.name) {
-    res.setHeader('Content-Disposition', `attachment; filename="${blobData.name}"`);
+    res.setHeader('Content-Disposition', formatContentDisposition('attachment', blobData.name));
   } else if (!mimeType.includes('application/json')) {
     res.setHeader('Content-Disposition', 'inline');
   }

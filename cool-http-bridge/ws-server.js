@@ -42,7 +42,10 @@ function shouldFetchChannelBlob(msgPayload, incomingMsg) {
   if (
     intentName === 'sys.LiveMigrate' ||
     intentName === 'xhtml.LiveMigrate' ||
-    intentName === 'sys.XBlobTransferred'
+    intentName === 'sys.XBlobTransferred' ||
+    intentName === 'ui.Copy' ||
+    intentName === 'fs.SaveAs' ||
+    intentName === 'fs.SendTo'
   ) {
     return false;
   }
@@ -130,7 +133,7 @@ function createWebSocketXChannel({ X, root, logger }, txId, ws, xaudioSink, msgP
       if (isFin) {
         logger.info(`Closing WebSocket XChannel ${txId} on FIN`);
         serverGlobals.deleteChannelSession(cardWin, txId);
-        if (ws && ws.isXAudio) {
+        if (ws && ws.isXAudio && !ws.proxyWin && !ws.appName) {
           try { ws.close(); } catch (_) {}
         }
       }
@@ -166,7 +169,8 @@ async function ensureProxyWindow(X, root, logger, ws, appName) {
   return ws.proxyWin;
 }
 
-async function handleSysAdvertise({ X, root, logger }, ws, msg) {
+async function handleSysAdvertise(ctx, ws, msg) {
+  const { X, root, logger } = ctx;
   const appName = msg.app || 'flammenwerfer-phone';
   ws.appName = appName;
   if (ws.clientIp) {
@@ -205,6 +209,7 @@ async function handleSysAdvertise({ X, root, logger }, ws, msg) {
     Buffer.from(msg.manifest, 'utf8')
   );
   logger.info(`Registered MATCHBOX_TOML raw manifest on proxy window ${widHex} for '${appName}' (XAudioSink: ${ws.xaudioSink}):\n${msg.manifest}`);
+  await flushPendingDeviceIntents(ctx, ws, [appName, ws.xaudioSink, widHex]);
 }
 
 function destroyWsProxyWindow(X, logger, ws, appName, reasonText) {
@@ -335,6 +340,9 @@ const WS_EVENT_HANDLERS = {
   'XAudioPlayResponseV0': handlePlayResponse,
   'XAudioControlResponseV0': handlePlayResponse,
   'ui.TextToSpeechResponse': handlePlayResponse,
+  'ui.CopyResponse': handlePlayResponse,
+  'fs.SaveAsResponse': handlePlayResponse,
+  'fs.SendToResponse': handlePlayResponse,
   'sys.LiveMigrateResponse': handlePlayResponse,
   'xhtml.LiveMigrateResponse': handlePlayResponse,
   'xhtml.LoadCardResponse': handlePlayResponse,
@@ -426,6 +434,68 @@ function pingInactiveSink(logger, targetSink) {
   }
 }
 
+const pendingDeviceIntents = new Map(); // deviceKey -> [{ ev, parsed, expiresAt }]
+
+function queuePendingDeviceIntent(deviceKey, ev, parsed) {
+  if (!deviceKey) return;
+  const now = Date.now();
+  const list = (pendingDeviceIntents.get(deviceKey) || []).filter((item) => item.expiresAt > now);
+  list.push({ ev, parsed, expiresAt: now + 30000 });
+  if (list.length > 20) list.shift();
+  pendingDeviceIntents.set(deviceKey, list);
+}
+
+async function deliverIntentFrameToWs(ctx, ws, ev, parsed, targetSink) {
+  const { X, root, logger } = ctx;
+  const txId = parsed.channel || 0;
+  const payload = parsed?.payload || {};
+  if (txId) {
+    const existing = serverGlobals.getChannelSession(ev.wid, txId);
+    const session = existing || createWebSocketXChannel(ctx, txId, ws, targetSink, payload, parsed.controlWord);
+    if (!existing) {
+      serverGlobals.setChannelSession(ev.wid, txId, session);
+    }
+    await session.messageFromX(parsed);
+    return;
+  }
+  const fetchBlob = parsed.dataBlob && shouldFetchChannelBlob(payload, parsed);
+  const blobData = fetchBlob ? await readChannelBlob(X, root, logger, 0, parsed.dataBlob) : null;
+  sendWsChannelFrame(ws, 0, parsed, blobData);
+  logger.info(`WebSocket unchanneled intent routed to '${targetSink}': ${xintent.frameDesc(parsed)}`);
+}
+
+async function flushPendingDeviceIntents(ctx, ws, keys) {
+  const now = Date.now();
+  const seen = new Set();
+  for (const key of keys) {
+    if (!key || seen.has(key)) continue;
+    seen.add(key);
+    const queued = pendingDeviceIntents.get(key);
+    if (!queued || queued.length === 0) continue;
+    pendingDeviceIntents.delete(key);
+    for (const item of queued) {
+      if (item.expiresAt <= now) continue;
+      if (ws.readyState !== WebSocket.OPEN) break;
+      await deliverIntentFrameToWs(ctx, ws, item.ev, item.parsed, ws.appName || ws.xaudioSink || key);
+    }
+  }
+}
+
+async function dispatchUnchanneledIntentToWs(ctx, ev, parsed) {
+  const { logger } = ctx;
+  const widHex = xintent.widString(ev.wid);
+  const payload = parsed?.payload || {};
+  const targetSink = payload.app || payload.XAudioSink || payload.sink || serverGlobals.proxyWindowToDevice[widHex] || 'flammenwerfer-phone';
+  const targetWs = findMatchingWsClient(ctx.wsClients, targetSink, ev.wid);
+  if (targetWs) {
+    await deliverIntentFrameToWs(ctx, targetWs, ev, parsed, targetSink);
+    return;
+  }
+  queuePendingDeviceIntent(targetSink, ev, parsed);
+  pingInactiveSink(logger, targetSink);
+  logger.info(`Queued unchanneled intent for waking target '${targetSink}': ${xintent.frameDesc(parsed)}`);
+}
+
 function resolveOrCreateXChannelSession(ctx, ev, parsed) {
   const { txId, controlWord, payload } = { txId: parsed.channel, ...parsed };
   const existing = serverGlobals.getChannelSession(ev.wid, txId);
@@ -449,6 +519,7 @@ function resolveOrCreateXChannelSession(ctx, ev, parsed) {
     serverGlobals.setChannelSession(ev.wid, txId, session);
     return session;
   }
+  queuePendingDeviceIntent(targetSink, ev, parsed);
   pingInactiveSink(ctx.logger, targetSink);
   return null;
 }
@@ -666,7 +737,12 @@ function setupX11EventDispatcher(ctx) {
       if (await handleCardMigrationControlFrame(ctx, ev, parsed, routerWin)) {
         return;
       }
-      if (!parsed.channel) return;
+      if (!parsed.channel) {
+        if (ev.message_type === xintent.atoms.XINTENT_INTENT_V0 || ev.message_type === xintent.atoms.XAUDIO_PLAY_V0) {
+          await dispatchUnchanneledIntentToWs(ctx, ev, parsed);
+        }
+        return;
+      }
 
       const session = resolveOrCreateXChannelSession(ctx, ev, parsed);
       if (session && typeof session.messageFromX === 'function') {

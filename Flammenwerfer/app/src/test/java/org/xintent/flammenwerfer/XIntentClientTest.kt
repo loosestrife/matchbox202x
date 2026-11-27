@@ -14,6 +14,8 @@ class XIntentClientTest {
         assertTrue(XIntentClient.FLAMMENWERFER_MANIFEST.contains("[computer]"))
         assertTrue(XIntentClient.FLAMMENWERFER_MANIFEST.contains("[app]"))
         assertTrue(XIntentClient.FLAMMENWERFER_MANIFEST.contains("id ="))
+        assertTrue(XIntentClient.FLAMMENWERFER_MANIFEST.contains("\"ui.Copy\" = true"))
+        assertTrue(XIntentClient.FLAMMENWERFER_MANIFEST.contains("\"fs.SendTo\" = true"))
         assertTrue(XIntentClient.FLAMMENWERFER_MANIFEST.contains("\"ui.TextToSpeech\" = true"))
         assertTrue(XIntentClient.FLAMMENWERFER_MANIFEST.contains("\"xhtml.LoadCard\" = true"))
         assertTrue(XIntentClient.FLAMMENWERFER_MANIFEST.contains("\"xhtml.LiveMigrate\" = true"))

@@ -17,13 +17,14 @@ Factory `module.exports = ({ X, clientWin }) => ({...})` returning `routeXBlobCr
 - `routeXBlobSoftLink` / `routeXBlobSoftUnlink` — soft link/unlink by a link window (grantee) (`XBlobSoftLink`/`XBlobSoftUnlink`).
 - `routeXBlobAnnounceHost` — `XBlobAnnounceHost` with a host window.
 - `routeXBlobBroadcast` — `XBlobBroadcast` with host/version.
-- Internals: `parseBlobId`/`toHexBlobId` (id parsing/formatting), `resolveSenderWin` (sender from `X-Card-Window`/`cardWin`), `resolveLocalBlobId` (translates a card virtual blob id to local via `serverGlobals.translateCardBlobToLocal`), `createTempFdForBuffer`, `extractRawUploadEncodingAndData`, `parseBlobCreatePayload`, `wantsRawHttpBlobResponse`, `tryPipeFdStream`, `convertBlobPayloadToBuffer`, `sendRawHttpBlob`.
+- Internals: `parseBlobId`/`toHexBlobId` (id parsing/formatting), `resolveSenderWin` (sender from `X-Card-Window`/`cardWin`), `resolveLocalBlobId` (translates a card virtual blob id to local via `serverGlobals.translateCardBlobToLocal`), `createTempFdForBuffer`, `extractRawUploadEncodingAndData`, `parseBlobCreatePayload`, `wantsRawHttpBlobResponse`, `formatContentDisposition`, `tryPipeFdStream`, `convertBlobPayloadToBuffer`, `sendRawHttpBlob`.
 
 ## Dependencies
 `fs`, `path`, `crypto`, `../x11-promises/xintent`, `../server-tools` (`Logger`), `./server-globals`.
 
 ## Notes
 - `createTempFdForBuffer` writes a buffer to `/tmp/xintent_blobs`, unlinks the file, and returns the open fd as `/proc/<pid>/fd/<fd>` for fd-rights transfer.
-- `tryPipeFdStream` streams a blob that is a numeric fd or `/proc/`/`/dev/` path directly into the response (`fs.createReadStream(...).pipe(res)`), registering a card stream for backpressure tracking; `sendRawHttpBlob` otherwise buffers and sends.
+- `formatContentDisposition(disposition, rawName)` emits an RFC 5987-style `Content-Disposition`: an ASCII-safe `filename="..."` (CR/LF, quotes, backslashes, and non-ASCII bytes replaced with `_`) plus `filename*=UTF-8''<percent-encoded name>`.
+- `tryPipeFdStream` streams a blob that is a numeric fd or `/proc/`/`/dev/` path directly into the response (`fs.createReadStream(...).pipe(res)`), registering a card stream for backpressure tracking, and sets `Content-Disposition` via `formatContentDisposition('attachment', name)` when the blob has a name; `sendRawHttpBlob` otherwise buffers and sends, using the same `attachment` disposition for named blobs and bare `inline` for unnamed non-JSON blobs.
 - `wantsRawHttpBlobResponse` prefers raw for `GET`/`?format=http`, or when `Accept` matches `*/*`, `audio/`, `image/`, `text/`, `application/octet-stream`; `req.body.json` forces JSON.
 - Blob id resolution accepts hex (`0x…`), decimal, or raw ids; card virtual ids are translated to local ids before X11 calls.
