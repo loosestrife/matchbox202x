@@ -4,7 +4,7 @@ const TOML = require('@iarna/toml');
 const x11 = require('../x11-promises/x11-promises');
 const xintent = require('../x11-promises/xintent');
 const { Logger } = require('../server-tools');
-const pickFiles = require('./xblob-host');
+const pickFiles = require('./file-picker');
 const xaudioNode = require('./xaudio-node');
 const supervisor = require('./process-supervisor');
 const launcher = require('./daemon-launcher');
@@ -18,8 +18,9 @@ logger.info('got manifesto', TOML.stringify(registry.xintentServicesManifesto));
 
 supervisor.setupSignalHandlers();
 
-const hostname = os.hostname();
+const hostname = xintent.getLocalHostname();
 const sinkName = `${hostname}-speakers`;
+const hasReplaceFlag = process.argv.includes('--replace');
 
 const matchboxToml = `
 [app]
@@ -32,11 +33,6 @@ id = "cool-service-lighter"
 
 [XAudioSink]
 name = "${sinkName}"
-`;
-
-const blobhostMatchboxToml = `
-[XBlobHost]
-host = "${hostname}"
 `;
 
 const ATOM_MAP_SPEC = {
@@ -68,33 +64,32 @@ async function startLighter() {
   const lighterWin = X.AllocID();
   X.CreateWindow(lighterWin, root, 0, 0, 1, 1, 0, 0, 0, 0, { eventMask: x11.eventMask.PropertyChange });
 
-  const blobHostWin = X.AllocID();
-  X.CreateWindow(blobHostWin, root, 0, 0, 1, 1, 0, 0, 0, 0, { eventMask: x11.eventMask.PropertyChange });
-
   const { trackChild } = supervisor;
-  await pickFiles.init({ X, lighterWin, blobHostWin, trackChild });
+  await pickFiles.init({ X, lighterWin, trackChild });
   xaudioNode.init({ X, lighterWin, sinkName, trackChild });
 
   const serviceManifestTomlAtom = await X.InternAtom(false, 'SERVICE_MANIFEST_TOML');
   const matchboxTomlAtom = await X.InternAtom(false, 'MATCHBOX_TOML');
   const netWmPidAtom = await X.InternAtom(false, '_NET_WM_PID');
-  const sessionSpeakersAtom = await X.InternAtom(false, 'SESSION_SPEAKERS');
   const atoms = await internLighterAtoms(X);
 
   X.ChangeProperty(0, lighterWin, X.atoms.WM_NAME, X.atoms.STRING, 8, 'MATCHBOX_SERVICE_LIGHTER');
-  X.ChangeProperty(0, blobHostWin, X.atoms.WM_NAME, X.atoms.STRING, 8, 'XBLOB_HOST');
   X.ChangeProperty(0, lighterWin, matchboxTomlAtom, X.atoms.STRING, 8, matchboxToml);
-  X.ChangeProperty(0, blobHostWin, matchboxTomlAtom, X.atoms.STRING, 8, blobhostMatchboxToml);
   X.ChangeProperty(0, lighterWin, serviceManifestTomlAtom, X.atoms.STRING, 8, TOML.stringify(registry.xintentServicesManifesto));
 
-  X.SetSelectionOwner(lighterWin, sessionSpeakersAtom, 0);
-  logger.info(`Claimed SESSION_SPEAKERS selection for lighterWin (0x${lighterWin.toString(16)})`);
+  const speakersClaim = await xintent.claimManagerSelection(X, lighterWin, 'SESSION_SPEAKERS', {
+    replace: hasReplaceFlag,
+  });
+  if (speakersClaim.claimed) {
+    logger.info(`Claimed SESSION_SPEAKERS selection for lighterWin (0x${lighterWin.toString(16)})`);
+  } else {
+    logger.info(`SESSION_SPEAKERS already owned by 0x${(speakersClaim.owner || 0).toString(16)}; leaving intact`);
+  }
 
   const pidBuf = Buffer.alloc(4);
   pidBuf.writeUInt32LE(process.pid, 0);
   X.ChangeProperty(0, lighterWin, netWmPidAtom, X.atoms.CARDINAL, 32, pidBuf);
-  X.ChangeProperty(0, blobHostWin, netWmPidAtom, X.atoms.CARDINAL, 32, pidBuf);
-  logger.info(`Registered services (0x${lighterWin.toString(16)}) and dedicated XBlobHost window (0x${blobHostWin.toString(16)})`);
+  logger.info(`Registered services on lighterWin (0x${lighterWin.toString(16)})`);
 
   rawX.on('event', async (ev) => {
     await dispatcher.handleClientMessageEvent({
@@ -115,8 +110,9 @@ async function startLighter() {
     launcher.ensureXdgPortalBridge(),
   ]);
 
+  await launcher.ensureXBlobHost(X, root);
+
   if (routerWin) {
-    await pickFiles.sendHostConnectFrame(routerWin);
     await launcher.launchInitialXhtmlCard(X, routerWin, lighterWin);
   }
 

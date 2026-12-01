@@ -82,8 +82,8 @@ function isFileBackedBlob(blobData, isFilePath, isFdRights) {
   );
 }
 
-function notifyStreamClosedOnBus(X, lighterWin, xintent, blobId, finalSize, toHexBlobId, logger) {
-  if (!X || !lighterWin || !xintent || !xintent.routerWin) return;
+function notifyStreamClosedOnBus(X, blobHostWin, xintent, blobId, finalSize, toHexBlobId, logger) {
+  if (!X || !blobHostWin || !xintent || !xintent.routerWin) return;
   const numBlobId = typeof blobId === 'number' ? blobId : 0;
   const sizeLow = finalSize >>> 0;
   const sizeHigh = Math.floor(finalSize / 0x100000000) >>> 0;
@@ -92,7 +92,7 @@ function notifyStreamClosedOnBus(X, lighterWin, xintent, blobId, finalSize, toHe
       const atom = xintent.atoms.XBLOB_STREAM_CLOSED_V0 || (await X.InternAtom(false, 'XBLOB_STREAM_CLOSED_V0'));
       if (atom) {
         xintent.atoms.XBLOB_STREAM_CLOSED_V0 = atom;
-        await xintent.XClientMessage(X, xintent.routerWin, atom, [lighterWin, numBlobId, lighterWin, sizeLow, sizeHigh]);
+        await xintent.XClientMessage(X, xintent.routerWin, atom, [blobHostWin, numBlobId, blobHostWin, sizeLow, sizeHigh]);
       }
     })
     .catch((err) => {
@@ -100,7 +100,7 @@ function notifyStreamClosedOnBus(X, lighterWin, xintent, blobId, finalSize, toHe
     });
 }
 
-function attachBufferedReadableStreamPool(blobData, blobId, srcPath, openedFd, toHexBlobId, logger, X, lighterWin, xintent) {
+function attachBufferedReadableStreamPool(blobData, blobId, srcPath, openedFd, toHexBlobId, logger, X, blobHostWin, xintent) {
   fs.mkdirSync('/tmp/xintent_blobs', { recursive: true });
   const hexId = toHexBlobId(blobId);
   const storagePath = `/tmp/xintent_blobs/stream_${hexId}_${Date.now()}_${Math.random().toString(16).slice(2, 8)}`;
@@ -132,7 +132,7 @@ function attachBufferedReadableStreamPool(blobData, blobId, srcPath, openedFd, t
       blobData.size = finalSize;
       blobData.streamCompleted = true;
       logger.info(`[xblob-host] StreamCompleted for XBlob ${hexId}: promoted BufferedReadableStream -> Blob (size: ${finalSize} bytes, storage: '${storagePath}')`);
-      notifyStreamClosedOnBus(X, lighterWin, xintent, blobId, finalSize, toHexBlobId, logger);
+      notifyStreamClosedOnBus(X, blobHostWin, xintent, blobId, finalSize, toHexBlobId, logger);
       resolve(blobData);
     };
 
@@ -171,7 +171,7 @@ function attachReadableStreamPipe(blobData, blobId, srcPath, openedFd, toHexBlob
   logger.info(`[xblob-host] Attached ${blobData.xblobType} pipe source '${srcPath}' (pipe FD ${openedFd}) for XBlob ${hexId}`);
 }
 
-function attachOpenedFdIfFileSource(blobData, blobId, isFilePath, isFdRights, toHexBlobId, logger, X = null, lighterWin = 0, xintent = null) {
+function attachOpenedFdIfFileSource(blobData, blobId, isFilePath, isFdRights, toHexBlobId, logger, X = null, blobHostWin = 0, xintent = null) {
   if (!isFileBackedBlob(blobData, isFilePath, isFdRights) || !blobData.data) return;
 
   const srcPath = typeof blobData.data === 'number' ? `/proc/self/fd/${blobData.data}` : String(blobData.data).trim();
@@ -187,7 +187,7 @@ function attachOpenedFdIfFileSource(blobData, blobId, isFilePath, isFdRights, to
       (!isPipeType && (stats.isFIFO() || stats.isSocket()));
 
     if (isBufferedStreamSource) {
-      attachBufferedReadableStreamPool(blobData, blobId, srcPath, openedFd, toHexBlobId, logger, X, lighterWin, xintent);
+      attachBufferedReadableStreamPool(blobData, blobId, srcPath, openedFd, toHexBlobId, logger, X, blobHostWin, xintent);
       return;
     }
 
@@ -270,7 +270,7 @@ function appendToHostManagedPipe(existingBlob, incomingData, blobId, toHexBlobId
 }
 
 async function processPutPayload(req, res, body, ctx) {
-  const { pathParts, hostBlobs, parseBlobId, toHexBlobId, allocateHostBlobId, xintent, X, lighterWin, logger } = ctx;
+  const { pathParts, hostBlobs, parseBlobId, toHexBlobId, allocateHostBlobId, xintent, X, blobHostWin, logger } = ctx;
   const blobData = parseIncomingPutBody(body, xintent);
   const { isFdRights, isFilePath } = applyPutEncodingAndHeaders(req, blobData, body);
 
@@ -353,7 +353,7 @@ async function processPutPayload(req, res, body, ctx) {
     blobData._dataType = 'fd-rights';
   }
 
-  attachOpenedFdIfFileSource(blobData, blobId, isFilePath, isFdRights, toHexBlobId, logger, X, lighterWin, xintent);
+  attachOpenedFdIfFileSource(blobData, blobId, isFilePath, isFdRights, toHexBlobId, logger, X, blobHostWin, xintent);
   attachHostManagedPipeIfReadableStream(blobData, blobId, toHexBlobId, logger);
 
   hostBlobs.set(blobId, blobData);

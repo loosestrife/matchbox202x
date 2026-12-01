@@ -18,6 +18,14 @@ xvfb-run -a bash -c "
   bun /home/user/matchbox202x/tests/test-xblob.js
 
   echo ''
+  echo '--- 1b. Running Standalone cool-blob-host Tests ---'
+  bun /home/user/matchbox202x/tests/test_cool_blob_host_standalone.js
+
+  echo ''
+  echo '--- 1c. Running Multi-Hop NUMA XBlob & ui.Alert Fallback Tests ---'
+  bun /home/user/matchbox202x/tests/test_xblob_numa_multihop.js
+
+  echo ''
   echo '--- 2. Running Zero-Copy Append Paste Test ---'
   bun /home/user/matchbox202x/tests/test_zero_copy_append_paste.js
 

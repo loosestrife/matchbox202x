@@ -11,7 +11,7 @@ let nextOpaqueBlobId = 0x100;
 
 async function resolveDefaultHost(senderWin) {
   try {
-    const hostname = os.hostname();
+    const hostname = xintent.getLocalHostname();
     const hostAtom = await daemon.X.InternAtom(false, `XBLOB_HOST_${hostname}`);
     return (await daemon.X.GetSelectionOwner(hostAtom)) || senderWin;
   } catch (_) {

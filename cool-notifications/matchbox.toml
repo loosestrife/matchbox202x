@@ -1,0 +1,10 @@
+[app]
+id = "cool-notifications"
+name = "Cool Notifications"
+description = "Displays ui.Alert intents using zenity dialogs"
+
+[intents."ui.Alert"]
+invocation = "X11"
+exec = "bun index.js"
+env = {}
+args = []

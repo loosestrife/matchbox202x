@@ -25,8 +25,9 @@ const NON_DISPATCH_ATOMS = [
   'AGGREGATE_TOML',
   'SERVICE_MANIFEST_TOML',
   'XBLOB_CREATE_RESPONSE_V0',
+  'XBLOB_QUERY_BLOB_RESPONSE_V0',
+  'XBLOB_NUMA_TOPOLOGY',
   'XBLOB_X_SERVER_LOCAL_BLOB_HOST',
-  'XBLOB_X_SERVER_LOCAL_XBLOB_HOST',
 ];
 
 function buildDispatchAtomsMap() {
@@ -44,6 +45,8 @@ function buildDispatchAtomsMap() {
     XBLOB_ANNOUNCE_HOST_V0: xblob.handleXBlobAnnounceHostV0,
     XBLOB_DROP_HOST_V0: xblob.handleXBlobDropHostV0,
     XBLOB_HOST_CONNECT_V0: xblob.handleXBlobHostConnectV0,
+    XBLOB_LINK_COST_V0: xblob.handleXBlobLinkCostV0,
+    XBLOB_QUERY_BLOB_V0: xblob.handleXBlobQueryBlobV0,
     XAUDIO_GET_AUDIO_OUTPUTS_V0: xaudio.handleXAudioGetAudioOutputsV0,
     XAUDIO_PLAY_V0: xaudio.handleXAudioPlayV0,
     XAUDIO_PLAY_RESPONSE_V0: router.handleForwardingOfXChannelJsonFrame,
@@ -91,8 +94,6 @@ async function advertiseRouterWindowAndSelections() {
   const selectionAtoms = [
     atoms.XCHANNEL,
     atoms.XINTENT,
-    atoms.XBLOB_X_SERVER_LOCAL_BLOB_HOST,
-    atoms.XBLOB_X_SERVER_LOCAL_XBLOB_HOST,
   ].filter(Boolean);
   for (const selAtom of selectionAtoms) {
     X.SetSelectionOwner(routerWin, selAtom, 0);
@@ -102,6 +103,7 @@ async function advertiseRouterWindowAndSelections() {
   for (const propAtom of [atoms.XCHANNEL, atoms.XINTENT].filter(Boolean)) {
     X.ChangeProperty(0, root, propAtom, atoms.WINDOW, 32, winBuffer);
   }
+  await xblob.topology.publishTopologyProperty(X, routerWin, atoms);
 }
 
 function extractIntentNameFromParsed(parsed) {
@@ -116,9 +118,9 @@ function extractIntentNameFromParsed(parsed) {
 
 function applySecurityDecision(securityPolicy, handler, parsed) {
   if (securityPolicy === 'accept') {
-    return handler.accept(parsed);
+    return handler.accept(parsed, daemon.X);
   } else if ((securityPolicy === '401' || securityPolicy === '404') && typeof handler[securityPolicy] === 'function') {
-    return handler[securityPolicy](parsed);
+    return handler[securityPolicy](parsed, daemon.X);
   } else if (securityPolicy === 'disconnect') {
     logger.info('disconnecting misbehaving client', xintent.widString(parsed.sender));
   }
@@ -199,6 +201,7 @@ async function handleLifecycleEvent(ev) {
   if (ev.name === 'DestroyNotify') {
     router.xintentUnregisterWindow(ev.wid);
     xblob.xblobUnlinkWindow(ev.wid);
+    xblob.unregisterHost(ev.wid);
     xaudio.xaudioUnregisterWindow(ev.wid);
   }
 }

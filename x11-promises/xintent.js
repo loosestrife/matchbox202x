@@ -84,6 +84,14 @@ const PROTOCOL_ATOMS = [
   "XBLOB_DROP_HOST_V0",
   "XBLOB_DESTRUCTOR_V0",
   "XBLOB_STREAM_CLOSED_V0",
+  "XBLOB_HOST_CONNECT_V0",
+  "XBLOB_LINK_COST_V0",
+  "XBLOB_PEER_LINK_V0",
+  "XBLOB_QUERY_BLOB_V0",
+  "XBLOB_QUERY_BLOB_RESPONSE_V0",
+  "XBLOB_X11_FETCH_REQ_V0",
+  "XBLOB_NUMA_TOPOLOGY",
+  "XBLOB_X_SERVER_LOCAL_BLOB_HOST",
   "XBLOB_SOCKET_PATH",
   "XAUDIO_PLAY_V0",
   "XAUDIO_PLAY_RESPONSE_V0",
@@ -246,8 +254,43 @@ async function getXBlobSocketPath(X, hostWin) {
   return rawGetXBlobSocketPath(X, hostWin, atoms);
 }
 
+function getLocalHostname() {
+  return process.env.XBLOB_HOSTNAME || os.hostname();
+}
+
+function isXServerLocal() {
+  if (process.env.MATCHBOX_X_SERVER_LOCAL === "1" || process.env.MATCHBOX_X_SERVER_LOCAL === "true") {
+    return true;
+  }
+  if (process.env.MATCHBOX_X_SERVER_LOCAL === "0" || process.env.MATCHBOX_X_SERVER_LOCAL === "false") {
+    return false;
+  }
+  if (process.env.SSH_CONNECTION || process.env.SSH_CLIENT) {
+    return false;
+  }
+  const display = process.env.DISPLAY || "";
+  if (!display) return true;
+  // Local Unix X11 displays start with ':' (e.g. :0, :99) or unix/:0
+  return display.startsWith(":") || display.startsWith("unix/:");
+}
+
+async function claimManagerSelection(X, win, atomName, options = {}) {
+  const { replace = false, requireXServerLocal = false } = options;
+  if (requireXServerLocal && !replace && !isXServerLocal()) {
+    return { claimed: false, reason: "not-x-server-local", owner: 0 };
+  }
+  const atom = atoms[atomName] || (await X.InternAtom(false, atomName));
+  if (atom) atoms[atomName] = atom;
+  const currentOwner = await X.GetSelectionOwner(atom);
+  if (currentOwner && currentOwner !== win && !replace) {
+    return { claimed: false, reason: "already-owned", owner: currentOwner };
+  }
+  X.SetSelectionOwner(win, atom, 0);
+  return { claimed: true, reason: currentOwner ? "replaced" : "claimed", owner: win };
+}
+
 async function getHostSelectionOwner(X) {
-  const hostname = os.hostname();
+  const hostname = getLocalHostname();
   const hostAtom = atoms[`XBLOB_HOST_${hostname}`] || (await X.InternAtom(false, `XBLOB_HOST_${hostname}`));
   return await X.GetSelectionOwner(hostAtom);
 }
@@ -392,6 +435,13 @@ async function fetchBlobFromHost(X, hostWin, hexBlobId, userAgent, acceptReadabl
     if (sockPath && fs.existsSync(sockPath)) {
       return await httpGetBlobOverSocket(sockPath, hexBlobId, userAgent, acceptReadableStream);
     }
+    const localOwner = await getHostSelectionOwner(X);
+    if (localOwner && localOwner !== hostWin) {
+      const localSockPath = await getXBlobSocketPath(X, localOwner);
+      if (localSockPath && fs.existsSync(localSockPath)) {
+        return await httpGetBlobOverSocket(localSockPath, hexBlobId, userAgent, acceptReadableStream);
+      }
+    }
   } catch (sockErr) {
     logger.warn(`XBlobRead socket GET /blobs/${hexBlobId} failed: ${sockErr.message}`);
   }
@@ -513,4 +563,7 @@ module.exports = {
   formatXBlobAtRest,
   parseXBlobAtRest,
   getXBlobSocketPath,
+  getLocalHostname,
+  isXServerLocal,
+  claimManagerSelection,
 };

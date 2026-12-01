@@ -1,3 +1,4 @@
+// xblob-server.js for cool-blob-host
 const fs = require('fs');
 const http = require('http');
 const os = require('os');
@@ -7,7 +8,7 @@ const { handleGet } = require('./routes/get');
 const { handlePut } = require('./routes/put');
 const { handlePost } = require('./routes/post');
 
-const createXBlobSocketServer = (sockPath, xintent = null, X = null, lighterWin = 0) => {
+const createXBlobSocketServer = (sockPath, xintent = null, X = null, blobHostWin = 0, options = {}) => {
   if (fs.existsSync(sockPath)) {
     try {
       fs.unlinkSync(sockPath);
@@ -17,6 +18,8 @@ const createXBlobSocketServer = (sockPath, xintent = null, X = null, lighterWin 
   try {
     require('x11/lib/fdpass');
   } catch (_) {}
+
+  const fetchRemoteBlob = options.fetchRemoteBlob || null;
 
   const server = http.createServer(async (req, res) => {
     try {
@@ -32,12 +35,14 @@ const createXBlobSocketServer = (sockPath, xintent = null, X = null, lighterWin 
         hostBlobs,
         parseBlobId,
         toHexBlobId,
-        allocateHostBlobId: (blobData, initialHardLinker) => allocateHostBlobId(blobData, initialHardLinker, X, lighterWin),
+        allocateHostBlobId: (blobData, initialHardLinker) =>
+          allocateHostBlobId(blobData, initialHardLinker, X, blobHostWin),
         xintent,
         X,
-        lighterWin,
+        blobHostWin,
+        fetchRemoteBlob,
         logger,
-        os
+        os,
       };
 
       if (req.method === 'GET') {
@@ -66,7 +71,7 @@ const createXBlobSocketServer = (sockPath, xintent = null, X = null, lighterWin 
   });
 
   server.on('error', (err) => {
-    logger.error(`XBlob socket server error:`, err);
+    logger.error('XBlob socket server error:', err);
   });
 
   const cleanup = () => {

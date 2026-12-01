@@ -1,3 +1,4 @@
+// routes/get.js for cool-blob-host
 const fs = require('fs');
 
 function extractRawBlobIdFromPath(pathParts) {
@@ -31,11 +32,15 @@ function sendJsonBlobMetadata(res, blobData, hexBlobId) {
     responseObj.data = `/proc/${process.pid}/fd/${responseObj.openedFd}`;
     responseObj._dataType = 'file-path';
     responseObj.contentEncoding = 'file-path';
+  } else if (Buffer.isBuffer(responseObj.data)) {
+    responseObj.data = responseObj.data.toString('base64');
+    responseObj._dataType = 'base64';
+    responseObj.contentEncoding = 'base64';
   }
   const bodyStr = JSON.stringify({ status: 'ok', blobId: hexBlobId, blob: responseObj });
   res.writeHead(200, {
-    'Content-Type': 'file-path',
-    'Content-Encoding': 'file-path',
+    'Content-Type': responseObj._dataType === 'file-path' ? 'file-path' : 'application/json',
+    'Content-Encoding': responseObj._dataType === 'file-path' ? 'file-path' : 'identity',
     'Content-Length': Buffer.byteLength(bodyStr, 'utf8'),
     'X-Blob-Id': hexBlobId,
     'X-XBlob-Type': responseObj.xblobType || 'Blob',
@@ -45,7 +50,8 @@ function sendJsonBlobMetadata(res, blobData, hexBlobId) {
 }
 
 function resolveBlobFdPath(blobData) {
-  const isUnbufferedPipe = blobData.xblobType === 'ReadableStream' || blobData.xblobType === 'MediaStream' || Boolean(blobData.isPipe);
+  const isUnbufferedPipe =
+    blobData.xblobType === 'ReadableStream' || blobData.xblobType === 'MediaStream' || Boolean(blobData.isPipe);
   if (blobData.openedFd !== undefined && blobData.openedFd !== null) {
     if (!isUnbufferedPipe) {
       try { fs.lseekSync(blobData.openedFd, 0, 0); } catch (_) {}
@@ -73,7 +79,9 @@ function pipeFdPathResponse({ res, fdPath, blobData, blobId, hexBlobId, mimeType
     if (fs.existsSync(fdPath)) statSize = fs.statSync(fdPath).size;
   } catch (_) {}
 
-  logger.info(`[xblob-host GET /blobs] Streaming fdPath='${fdPath}' (stat size=${statSize} bytes, stored size=${blobData.size}) for blobId=${blobId}`);
+  logger.info(
+    `[cool-blob-host GET /blobs] Streaming fdPath='${fdPath}' (stat size=${statSize} bytes, stored size=${blobData.size}) for blobId=${blobId}`
+  );
 
   const responseHeaders = {
     'Content-Type': mimeType,
@@ -88,14 +96,19 @@ function pipeFdPathResponse({ res, fdPath, blobData, blobId, hexBlobId, mimeType
   res.writeHead(200, responseHeaders);
 
   let bytesPiped = 0;
-  const isUnbufferedPipe = blobData.xblobType === 'ReadableStream' || blobData.xblobType === 'MediaStream' || Boolean(blobData.isPipe);
+  const isUnbufferedPipe =
+    blobData.xblobType === 'ReadableStream' || blobData.xblobType === 'MediaStream' || Boolean(blobData.isPipe);
   const readStream = isUnbufferedPipe ? fs.createReadStream(fdPath) : fs.createReadStream(fdPath, { start: 0 });
   readStream.on('data', (chunk) => { bytesPiped += chunk.length; });
   readStream.on('end', () => {
-    logger.info(`[xblob-host GET /blobs] Finished piping fdPath '${fdPath}' for blob 0x${blobId.toString(16)}: ${bytesPiped} total bytes written to HTTP response`);
+    logger.info(
+      `[cool-blob-host GET /blobs] Finished piping fdPath '${fdPath}' for blob 0x${blobId.toString(16)}: ${bytesPiped} total bytes written to HTTP response`
+    );
   });
   readStream.on('error', (err) => {
-    logger.error(`[xblob-host GET /blobs] Stream error on fdPath '${fdPath}' for blob 0x${blobId.toString(16)} after ${bytesPiped} bytes: ${err.message}`);
+    logger.error(
+      `[cool-blob-host GET /blobs] Stream error on fdPath '${fdPath}' for blob 0x${blobId.toString(16)} after ${bytesPiped} bytes: ${err.message}`
+    );
   });
   return readStream.pipe(res);
 }
@@ -143,11 +156,10 @@ async function serveFoundBlob(req, res, { blobData, blobId, hexBlobId, url, logg
   const acceptsStream = receiverAcceptsBufferedReadableStream(req, url);
   if (blobData.xblobType === 'BufferedReadableStream' && !blobData.streamCompleted && blobData.streamCompletedPromise) {
     if (!acceptsStream) {
-      logger.info(`[xblob-host GET /blobs] Receiver requested Blob for active BufferedReadableStream ${hexBlobId}; waiting for StreamCompleted event to promote BufferedReadableStream -> Blob...`);
+      logger.info(
+        `[cool-blob-host GET /blobs] Receiver requested Blob for active BufferedReadableStream ${hexBlobId}; waiting for StreamCompleted event...`
+      );
       await blobData.streamCompletedPromise;
-      logger.info(`[xblob-host GET /blobs] StreamCompleted for ${hexBlobId}: promoted BufferedReadableStream -> Blob (${blobData.size} bytes), handing over Blob to receiver`);
-    } else {
-      logger.info(`[xblob-host GET /blobs] Receiver opted in to BufferedReadableStream for ${hexBlobId}; handing over live BufferedReadableStream immediately`);
     }
   }
 
@@ -158,8 +170,6 @@ async function serveFoundBlob(req, res, { blobData, blobId, hexBlobId, url, logg
     blobData.xblobType === 'MediaStream' ||
     req.headers['x-xblob-type'] === 'BufferedReadableStream' ||
     req.headers['x-xblob-type'] === 'ReadableStream';
-
-  logger.info(`[xblob-host GET /blobs] blobId=${blobId} (${hexBlobId}) stored state: xblobType=${blobData.xblobType}, size=${blobData.size}, openedFd=${blobData.openedFd}, _dataType=${blobData._dataType}, contentEncoding=${blobData.contentEncoding}, type=${mimeType}`);
 
   const wantsJson = req.headers['accept']?.includes('application/json') || url.pathname.includes('XBlobRead');
   if (wantsJson) {
@@ -186,10 +196,10 @@ async function serveFoundBlob(req, res, { blobData, blobId, hexBlobId, url, logg
   return res.end(bodyBuf);
 }
 
-const handleGet = async (req, res, { url, pathParts, hostBlobs, parseBlobId, toHexBlobId, logger, os }) => {
+const handleGet = async (req, res, { url, pathParts, hostBlobs, parseBlobId, toHexBlobId, logger, xintent, fetchRemoteBlob }) => {
   if (url.pathname === '/' || url.pathname === '/ping' || url.pathname === '/status') {
     res.writeHead(200, { 'Content-Type': 'application/json' });
-    return res.end(JSON.stringify({ status: 'ok', host: os.hostname() }));
+    return res.end(JSON.stringify({ status: 'ok', host: xintent?.getLocalHostname ? xintent.getLocalHostname() : require('os').hostname() }));
   }
 
   const rawBlobId = extractRawBlobIdFromPath(pathParts);
@@ -201,8 +211,14 @@ const handleGet = async (req, res, { url, pathParts, hostBlobs, parseBlobId, toH
 
   try {
     const userAgent = req.headers['user-agent'] || 'unknown';
-    logger.info(`[xblob-host GET /blobs] requested blobId=${blobId} (hex: ${toHexBlobId(blobId)}) from User-Agent "${userAgent}", found in hostBlobs: ${hostBlobs.has(blobId)}, total keys: ${hostBlobs.size}`);
-    const blobData = lookupHostBlob(hostBlobs, blobId, rawBlobId);
+    logger.info(
+      `[cool-blob-host GET /blobs] requested blobId=${blobId} (hex: ${toHexBlobId(blobId)}) from User-Agent "${userAgent}", found locally: ${hostBlobs.has(blobId)}`
+    );
+    let blobData = lookupHostBlob(hostBlobs, blobId, rawBlobId);
+    if (!blobData && typeof fetchRemoteBlob === 'function') {
+      const visitedHeader = req.headers['x-xblob-visited'] || '';
+      blobData = await fetchRemoteBlob(blobId, visitedHeader);
+    }
     if (!blobData) {
       res.writeHead(404, { 'Content-Type': 'application/json' });
       return res.end(JSON.stringify({ status: 'error', message: 'Blob not found' }));

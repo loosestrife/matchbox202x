@@ -1,5 +1,5 @@
-const handlePost = async (req, res, { url, pathParts, parseBlobId, toHexBlobId, xintent, X, lighterWin, handlePut }) => {
-  // Handle POST /blobs/:blobId/broadcast, POST /xblob/:blobId/broadcast, POST /xblob/XBlobBroadcast
+// routes/post.js for cool-blob-host
+const handlePost = async (req, res, { url, pathParts, parseBlobId, toHexBlobId, xintent, X, blobHostWin, handlePut }) => {
   if (url.pathname.endsWith('/broadcast') || url.pathname.includes('XBlobBroadcast')) {
     let rawBlobId = null;
     if (url.pathname.endsWith('/broadcast')) {
@@ -9,29 +9,31 @@ const handlePost = async (req, res, { url, pathParts, parseBlobId, toHexBlobId, 
     }
 
     let body = '';
-    req.on('data', chunk => { body += chunk; });
+    req.on('data', (chunk) => { body += chunk; });
     req.on('end', async () => {
       try {
         let payload = {};
         if (body) {
           try { payload = JSON.parse(body); } catch (_) {}
         }
-        const targetBlob = parseBlobId(rawBlobId || payload.blobId || payload.blob || url.searchParams.get('blobId') || url.searchParams.get('blob'));
+        const targetBlob = parseBlobId(
+          rawBlobId || payload.blobId || payload.blob || url.searchParams.get('blobId') || url.searchParams.get('blob')
+        );
         if (!targetBlob) {
           res.writeHead(400, { 'Content-Type': 'application/json' });
           return res.end(JSON.stringify({ status: 'error', message: 'Invalid or missing blob ID' }));
         }
-        const host = payload.host || url.searchParams.get('host') || null;
+        const host = payload.host || url.searchParams.get('host') || blobHostWin || null;
         const version = payload.version || url.searchParams.get('version') || null;
 
         const hexBlobId = toHexBlobId(targetBlob);
-        if (X && lighterWin) {
-          await xintent.XBlobBroadcast(X, xintent.routerWin, lighterWin, targetBlob, host, version);
+        if (X && blobHostWin) {
+          await xintent.XBlobBroadcast(X, xintent.routerWin, blobHostWin, targetBlob, host, version);
         }
         res.writeHead(200, {
           'Content-Type': 'application/json',
           'Accept-Encoding': 'identity, base64, fd-rights, file-path',
-          'X-Blob-Id': hexBlobId
+          'X-Blob-Id': hexBlobId,
         });
         res.end(JSON.stringify({ status: 'ok', blobId: hexBlobId, blob: hexBlobId }));
       } catch (err) {
@@ -42,7 +44,6 @@ const handlePost = async (req, res, { url, pathParts, parseBlobId, toHexBlobId, 
     return;
   }
 
-  // Fallback creation POST delegates to handlePut
   return handlePut(req, res);
 };
 

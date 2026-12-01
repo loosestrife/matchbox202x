@@ -118,6 +118,41 @@ async function ensureXdgPortalBridge() {
   }
 }
 
+async function ensureXBlobHost(X, root) {
+  const hostname = xintent.getLocalHostname();
+  const hostAtom = await X.InternAtom(false, `XBLOB_HOST_${hostname}`);
+  let owner = await X.GetSelectionOwner(hostAtom);
+  if (owner) {
+    logger.info(`[cool-service-lighter] cool-blob-host already active for '${hostname}' (0x${owner.toString(16)})`);
+    return owner;
+  }
+
+  const blobHostDir = path.join(__dirname, '../cool-blob-host');
+  const entryFile = path.join(blobHostDir, 'index.js');
+  if (!fs.existsSync(entryFile)) {
+    logger.warn(`[cool-service-lighter] cool-blob-host entrypoint not found at ${entryFile}`);
+    return 0;
+  }
+
+  logger.info(`[cool-service-lighter] Auto-launching cool-blob-host for '${hostname}'...`);
+  spawnRuntime(entryFile, blobHostDir);
+
+  const deadline = Date.now() + 5000;
+  while (Date.now() < deadline) {
+    await new Promise((r) => setTimeout(r, 100));
+    owner = await X.GetSelectionOwner(hostAtom);
+    if (owner) {
+      const sockPath = await xintent.getXBlobSocketPath(X, owner);
+      if (sockPath && fs.existsSync(sockPath)) {
+        logger.info(`[cool-service-lighter] cool-blob-host ready (0x${owner.toString(16)}, sock=${sockPath})`);
+        return owner;
+      }
+    }
+  }
+  logger.warn(`[cool-service-lighter] Timed out waiting for cool-blob-host '${hostname}' socket`);
+  return owner || 0;
+}
+
 async function launchInitialXhtmlCard(X, routerWin, lighterWin) {
   if (!routerWin || !lighterWin) return;
   try {
@@ -142,6 +177,7 @@ module.exports = {
   checkHttpBridge,
   ensureXBusDaemon,
   ensureXIntentRouter,
+  ensureXBlobHost,
   ensureHttpBridge,
   ensureXdgPortalBridge,
   launchInitialXhtmlCard,

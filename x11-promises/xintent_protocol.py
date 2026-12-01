@@ -122,7 +122,7 @@ def resolve_xblob_socket_path(client, host_win_id: int = 0):
     if from_arg:
         return from_arg
 
-    hostname = socket.gethostname()
+    hostname = os.environ.get("XBLOB_HOSTNAME") or socket.gethostname()
     host_id = client.x11.get_selection_owner(client.x11.intern_atom(f"XBLOB_HOST_{hostname}"))
     if not host_id:
         host_id = client.x11.get_selection_owner(client.x11.intern_atom("XBLOB_X_SERVER_LOCAL_BLOB_HOST"))

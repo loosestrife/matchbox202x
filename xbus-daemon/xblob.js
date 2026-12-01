@@ -5,6 +5,7 @@ const logger = new Logger({ module: 'xblob' });
 const daemon = require('./index.js');
 const gc = require('./xblob-gc.js');
 const ops = require('./xblob-ops.js');
+const topology = require('./xblob-topology.js');
 
 const { xblobRegistry } = ops;
 const connectedHosts = new Map();
@@ -184,9 +185,92 @@ const handleXBlobHostConnectV0 = {
       } catch (_) {}
     }
     connectedHosts.set(senderWin, { hostName, hostWin, socketPath, connectedAt: new Date() });
-    logger.info(`XBlobHostConnect registered secondary host '${hostName}' (${xintent.widString(hostWin)}, socket: ${socketPath})`);
+    topology.registerNode(hostWin, { hostName, socketPath });
+    await topology.publishTopologyProperty(X || daemon.X, daemon.routerWin, xintent.atoms);
+    logger.info(`XBlobHostConnect registered host '${hostName}' (${xintent.widString(hostWin)}, socket: ${socketPath})`);
+
+    // Forward notification to XBLOB_X_SERVER_LOCAL_BLOB_HOST so the master blob host can probe ControlMaster
+    try {
+      const connX = X || daemon.X;
+      if (connX && xintent.atoms.XBLOB_X_SERVER_LOCAL_BLOB_HOST && xintent.atoms.XBLOB_HOST_CONNECT_V0) {
+        const masterHostWin = await connX.GetSelectionOwner(xintent.atoms.XBLOB_X_SERVER_LOCAL_BLOB_HOST);
+        if (masterHostWin && masterHostWin !== daemon.routerWin && masterHostWin !== hostWin && masterHostWin !== senderWin) {
+          await xintent.XClientMessage(connX, masterHostWin, xintent.atoms.XBLOB_HOST_CONNECT_V0, [
+            senderWin,
+            hostWin,
+            socketPathAtom || 0,
+            hostNameAtom || 0,
+          ]);
+        }
+      }
+    } catch (_) {}
   },
 };
+
+const handleXBlobLinkCostV0 = {
+  parse: (ev) => {
+    const [senderWin, peerHostWin, cost, transportCode, flags] = ev.data;
+    return {
+      targetWin: ev.wid,
+      senderWin,
+      peerHostWin,
+      cost: cost >>> 0,
+      transportCode: transportCode >>> 0,
+      flags: flags >>> 0,
+    };
+  },
+  securityContext: (parsed) => ({
+    source: { window: parsed.senderWin },
+    action: 'XBlobLinkCost',
+    resources: [],
+  }),
+  accept: async ({ senderWin, peerHostWin, cost, transportCode, flags }, X) => {
+    const bidirectional = (flags & 1) === 0;
+    topology.setLinkCost(senderWin, peerHostWin, cost, transportCode, bidirectional);
+    await topology.publishTopologyProperty(X || daemon.X, daemon.routerWin, xintent.atoms);
+    logger.info(
+      `XBlobLinkCost updated edge ${xintent.widString(senderWin)} <-> ${xintent.widString(peerHostWin)} cost=${cost} transport=${topology.TRANSPORT_BY_CODE[transportCode] || transportCode}`
+    );
+  },
+};
+
+const handleXBlobQueryBlobV0 = {
+  parse: (ev) => {
+    const [senderWin, blobId, cookie] = ev.data;
+    return { targetWin: ev.wid, senderWin, blobId, cookie: cookie >>> 0 };
+  },
+  securityContext: (parsed) => ({
+    source: { window: parsed.senderWin },
+    action: 'XBlobQueryBlob',
+    resources: [{ XBlob: parsed.blobId }],
+  }),
+  accept: async ({ senderWin, blobId, cookie }, X) => {
+    const regEntry = xblobRegistry[blobId];
+    const hosts = Array.isArray(regEntry?.hosts) ? regEntry.hosts : [];
+    const responseEv = Buffer.alloc(32);
+    responseEv.writeInt8(33, 0);
+    responseEv.writeInt8(32, 1);
+    responseEv.writeUInt32LE((senderWin || 0) >>> 0, 4);
+    responseEv.writeUInt32LE((xintent.atoms.XBLOB_QUERY_BLOB_RESPONSE_V0 || 0) >>> 0, 8);
+    responseEv.writeUInt32LE((daemon.routerWin || 0) >>> 0, 12);
+    responseEv.writeUInt32LE((blobId || 0) >>> 0, 16);
+    responseEv.writeUInt32LE((cookie || 0) >>> 0, 20);
+    responseEv.writeUInt32LE((hosts[0] || 0) >>> 0, 24);
+    responseEv.writeUInt32LE((hosts[1] || 0) >>> 0, 28);
+    const connX = X || daemon.X;
+    if (connX) {
+      await connX.SendEvent(senderWin, false, daemon.x11.eventMask.NoEventMask, responseEv);
+    }
+  },
+};
+
+async function unregisterHost(win) {
+  let changed = connectedHosts.delete(win);
+  if (topology.unregisterNode(win)) changed = true;
+  if (changed) {
+    await topology.publishTopologyProperty(daemon.X, daemon.routerWin, xintent.atoms);
+  }
+}
 
 const corkedBlobWindows = new Map(); // win -> Array<{ atom, data }>
 
@@ -348,6 +432,10 @@ module.exports = {
   handleXBlobAnnounceHostV0,
   handleXBlobDropHostV0,
   handleXBlobHostConnectV0,
+  handleXBlobLinkCostV0,
+  handleXBlobQueryBlobV0,
+  unregisterHost,
+  topology,
   xblobCreate: ops.xblobCreate,
   implicitXBlobGrant: ops.implicitXBlobGrant,
   implicitXBlobTransfer: ops.implicitXBlobTransfer,
