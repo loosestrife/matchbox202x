@@ -181,7 +181,7 @@ async function cleanupPlayedSampleBlob(blobId, numericBlobId) {
 }
 
 async function sendPlayResponseEvent({ senderWin, channel, controlWord, cookie, streamId, seqnum, status, message }) {
-  if (!senderWin) return;
+  if (!senderWin || !channel) return;
   try {
     const sendResponseFn = xintent.sendXAudioPlayResponseV0 || xintent.sendXIntentEventV0;
     await sendResponseFn(X, xintent.routerWin, {
@@ -267,11 +267,13 @@ async function playSoundBlob(payload, senderWin, dataBlob, channel = 0) {
   const cookie = reqOutputId || defaultSinkName;
   const rawBlob = dataBlob || payload.dataBlob || payload.sample || payload.BlobId || payload.blobId || payload.blob;
   const blobId = Number(rawBlob);
+  const rawStreamId = payload.streamId ?? payload.stream;
+  const streamId = rawStreamId !== undefined ? Number(rawStreamId) : 1;
   const rawSeq = payload.seqnum ?? payload.seq;
-  const seqnum = rawSeq !== undefined ? Number(rawSeq) : null;
+  const seqnum = streamId === 0 ? null : (rawSeq !== undefined ? Number(rawSeq) : null);
 
   logger.setContext({ cookie, seqnum, blob: xintent.widString(blobId) });
-  logger.info(`[XAudioSink] XAudioPlay: cookie=${cookie}, seqnum=${seqnum}, blob=${blobId}`);
+  logger.info(`[XAudioSink] XAudioPlay: cookie=${cookie}, streamId=${streamId}, seqnum=${seqnum}, blob=${blobId}`);
 
   const queue = ensurePlaybackQueue(cookie, seqnum, channel);
   const reqHeaders = payload.headers || {};
@@ -279,9 +281,8 @@ async function playSoundBlob(payload, senderWin, dataBlob, channel = 0) {
   queue.lastKeepAlive = connHeader === 'keep-alive' || payload.keepAlive === true;
 
   const targetSeqnum = seqnum !== null ? seqnum : (queue.pending.size + queue.nextSeqnum + (queue.isPlaying ? 1 : 0));
-  if (targetSeqnum < queue.nextSeqnum) {
+  if (streamId !== 0 && targetSeqnum < queue.nextSeqnum) {
     logger.warn(`[XAudioSink] Outdated seqnum ${targetSeqnum} arrived after queue advanced to ${queue.nextSeqnum}, acknowledging 410 Too Late`);
-    const streamId = payload.streamId !== undefined ? Number(payload.streamId) : 1;
     await sendPlayResponseEvent({ senderWin, channel, controlWord: 1, cookie, streamId, seqnum: targetSeqnum, status: 410, message: 'Too Late' });
     return { status: 'error', code: 410, message: 'Too Late', cookie, seqnum: targetSeqnum };
   }

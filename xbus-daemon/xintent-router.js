@@ -492,8 +492,11 @@ const tryToForwardTheFrame = async (xchannelFrame) => {
     return;
   }
 
-  if (xchannelFrame.messageTypeAtom === xintent.atoms.XINTENT_EVENT_V0) {
-    logger.info(`Dropping XINTENT_EVENT_V0 frame on closed/inactive channel: ${actionStr}`);
+  if (
+    xchannelFrame.messageTypeAtom === xintent.atoms.XINTENT_EVENT_V0 ||
+    xchannelFrame.messageTypeAtom === xintent.atoms.XAUDIO_PLAY_RESPONSE_V0
+  ) {
+    logger.info(`Dropping response frame on closed/inactive channel: ${actionStr}`);
     return;
   }
 
