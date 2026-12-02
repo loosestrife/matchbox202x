@@ -69,6 +69,7 @@ const closeChannel = (channelObj) => {
 };
 
 const getChannel = (senderWin, channel) => {
+  if (!channel) return null;
   if (channel < CHANNEL_BASE) {
     return txidToChannel[senderWin]?.[channel];
   } else {

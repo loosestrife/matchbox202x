@@ -1,0 +1,8 @@
+[app]
+id = "cool-blob-host"
+name = "Cool Blob Host"
+description = "Standalone XBlob data-plane daemon with Unix-socket and SSH-multiplexed DMA transport"
+
+[provides."blob-host"]
+exec = "bun index.js"
+priority = 100

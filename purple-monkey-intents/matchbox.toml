@@ -1,0 +1,11 @@
+[app]
+id = "purple-monkey-intents"
+name = "Purple Monkey Intents (BonziBuddy Router)"
+description = "Shaped X11 desktop purple monkey mascot & chatty TTS intent routing assistant with drag-and-drop file sending"
+
+[provides."intent-router"]
+exec = "bun index.js"
+priority = 40
+
+[intents]
+"bus.RouteIntent" = { type = "application/json" }

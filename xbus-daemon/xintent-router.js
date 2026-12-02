@@ -6,7 +6,11 @@ const daemon = require('./index');
 const xblob = require('./xblob');
 const xchannel = require('./xchannel');
 const registry = require('./xintent-registry');
-const { evaluateRoutePolicy } = require('./xintent-policy');
+const {
+  evaluateRoutePolicy,
+  resolvePolicyResponse,
+  cancelPendingPolicyRequestsForWindow,
+} = require('./xintent-policy');
 const { cleanupDestroyedWindow } = require('./xintent-cleanup');
 
 const intentsAwaitingServicesQueue = {}; // intent -> [xchannelFrame]
@@ -102,7 +106,9 @@ function resolveOrCreateFrameChannel(xchannelFrame, intent, parsedPayload = null
   const controlWord = xchannelFrame.controlWord ?? 3;
   const isSyn = (controlWord & 1) !== 0;
 
-  let channelObj = isSyn ? (xchannel.getChannel(senderWin, channel) || xchannel.newChannel(senderWin, channel, xchannelFrame)) : null;
+  let channelObj = (isSyn && channel > 0)
+    ? (xchannel.getChannel(senderWin, channel) || xchannel.newChannel(senderWin, channel, xchannelFrame))
+    : null;
   if (!channelObj && intent) {
     channelObj = xchannel.createVirtualChannel(senderWin, xchannelFrame);
   }
@@ -475,6 +481,12 @@ const tryToForwardTheFrame = async (xchannelFrame) => {
     return;
   }
 
+  if (intent === 'bus.RouteIntentResponse' || (parsedPayload && parsedPayload.requestId !== undefined && parsedPayload.decision !== undefined)) {
+    if (resolvePolicyResponse(parsedPayload)) {
+      return;
+    }
+  }
+
   const existingChannel = xchannel.getChannelForMessage(xchannelFrame);
   if (existingChannel && (await forwardMessageToChannel(existingChannel, xchannelFrame))) {
     return;
@@ -612,6 +624,24 @@ const tryToForwardTheFrame = async (xchannelFrame) => {
 
   if (policyResult.status === 'matched') {
     await dispatchMatchedIntent(policyResult, xchannelFrame, channelObj, actionStr);
+  } else if (policyResult.status === 'handled') {
+    const ctrl = xchannelFrame.controlWord ?? 3;
+    if (policyResult.responsePayload && channelObj && !(ctrl & 2)) {
+      await xintent.sendXIntentEventV0(daemon.X, daemon.routerWin, {
+        targetWin: xchannelFrame.senderWin,
+        senderWin: daemon.routerWin,
+        controlWord: 2, // FIN
+        ...xchannel.getChannelToSend(xchannelFrame.senderWin, channelObj),
+        payload: policyResult.responsePayload,
+      });
+    }
+    if (channelObj && !channelObj.isVirtual) {
+      xchannel.closeChannel(channelObj);
+    }
+  } else if (policyResult.status === 'rejected') {
+    if (channelObj && !channelObj.isVirtual) {
+      xchannel.closeChannel(channelObj);
+    }
   }
 };
 
@@ -622,7 +652,16 @@ function selectChannelSendFn(messageTypeAtom) {
   if (messageTypeAtom === xintent.atoms.XINTENT_EVENT_V0) {
     return xintent.sendXIntentEventV0;
   }
-  return xintent.sendXChannelJsonFrame;
+  if (messageTypeAtom === xintent.atoms.XINTENT_INTENT_V0) {
+    return xintent.sendXIntentIntentV0;
+  }
+  if (messageTypeAtom === xintent.atoms.XAUDIO_PLAY_V0) {
+    return xintent.sendXAudioPlayV0;
+  }
+  if (messageTypeAtom === xintent.atoms.XAUDIO_CONTROL_V0) {
+    return xintent.sendXAudioControlV0;
+  }
+  return (X, routerWin, opts) => xintent.sendXChannelJsonFrame(messageTypeAtom, X, routerWin, opts);
 }
 
 const forwardMessageToChannel = async (channelObj, message) => {
@@ -782,6 +821,7 @@ async function sendXIntentIntentV0(
 }
 
 const xintentUnregisterWindow = async (destroyedWin) => {
+  cancelPendingPolicyRequestsForWindow(destroyedWin);
   await cleanupDestroyedWindow({
     destroyedWin,
     intentRegistry: registry.intentRegistry,

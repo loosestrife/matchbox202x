@@ -1,0 +1,11 @@
+[app]
+id = "paperclip-intents"
+name = "Paperclip Intents (Clippy Router)"
+description = "Interactive Clippy-style intent routing assistant that helps you pick handlers and delivers alerts as Clippy popups"
+
+[provides."intent-router"]
+exec = "bun index.js"
+priority = 50
+
+[intents]
+"bus.RouteIntent" = { type = "application/json" }

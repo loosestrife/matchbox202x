@@ -14,13 +14,43 @@ const registry = require('./intent-registry');
 const logger = new Logger({ module: 'index.js' });
 xintent.init({ logger: new Logger({ module: 'libxintent' }) });
 logger.setProjectName('cool-service-lighter');
-logger.info('got manifesto', TOML.stringify(registry.xintentServicesManifesto));
 
-supervisor.setupSignalHandlers();
+function parseCliArgs(argv = process.argv.slice(2), env = process.env) {
+  const opts = {
+    replace: false,
+    intentRouter: env.INTENT_ROUTER || null,
+    blobHost: env.BLOB_HOST || null,
+    busmaster: env.XCHANNEL_BUSMASTER || null,
+  };
 
+  for (let i = 0; i < argv.length; i++) {
+    const arg = argv[i];
+    if (arg === '--replace') {
+      opts.replace = true;
+    } else if (arg === '--intent-router' && i + 1 < argv.length) {
+      opts.intentRouter = argv[++i];
+    } else if (arg.startsWith('--intent-router=')) {
+      opts.intentRouter = arg.slice('--intent-router='.length);
+    } else if (arg === '--blob-host' && i + 1 < argv.length) {
+      opts.blobHost = argv[++i];
+    } else if (arg.startsWith('--blob-host=')) {
+      opts.blobHost = arg.slice('--blob-host='.length);
+    } else if ((arg === '--xchannel-busmaster' || arg === '--busmaster') && i + 1 < argv.length) {
+      opts.busmaster = argv[++i];
+    } else if (arg.startsWith('--xchannel-busmaster=')) {
+      opts.busmaster = arg.slice('--xchannel-busmaster='.length);
+    } else if (arg.startsWith('--busmaster=')) {
+      opts.busmaster = arg.slice('--busmaster='.length);
+    }
+  }
+
+  return opts;
+}
+
+const cliOptions = parseCliArgs();
 const hostname = xintent.getLocalHostname();
 const sinkName = `${hostname}-speakers`;
-const hasReplaceFlag = process.argv.includes('--replace');
+const hasReplaceFlag = cliOptions.replace;
 
 const matchboxToml = `
 [app]
@@ -58,7 +88,10 @@ async function internLighterAtoms(X) {
   return atoms;
 }
 
-async function startLighter() {
+async function startLighter(options = cliOptions) {
+  logger.info('got manifesto', TOML.stringify(registry.xintentServicesManifesto));
+  supervisor.setupSignalHandlers();
+
   const { X, rawX, root } = await x11.createClientWithPromises();
 
   const lighterWin = X.AllocID();
@@ -78,7 +111,7 @@ async function startLighter() {
   X.ChangeProperty(0, lighterWin, serviceManifestTomlAtom, X.atoms.STRING, 8, TOML.stringify(registry.xintentServicesManifesto));
 
   const speakersClaim = await xintent.claimManagerSelection(X, lighterWin, 'SESSION_SPEAKERS', {
-    replace: hasReplaceFlag,
+    replace: options.replace ?? hasReplaceFlag,
   });
   if (speakersClaim.claimed) {
     logger.info(`Claimed SESSION_SPEAKERS selection for lighterWin (0x${lighterWin.toString(16)})`);
@@ -105,12 +138,19 @@ async function startLighter() {
   });
 
   const [routerWin] = await Promise.all([
-    launcher.ensureXIntentRouter(X, root),
+    launcher.ensureXIntentRouter(X, root, {
+      busmaster: options.busmaster,
+      intentRouter: options.intentRouter,
+      replace: options.replace,
+    }),
     launcher.ensureHttpBridge(),
     launcher.ensureXdgPortalBridge(),
   ]);
 
-  await launcher.ensureXBlobHost(X, root);
+  await launcher.ensureXBlobHost(X, root, {
+    blobHost: options.blobHost,
+    replace: options.replace,
+  });
 
   if (routerWin) {
     await launcher.launchInitialXhtmlCard(X, routerWin, lighterWin);
@@ -119,4 +159,11 @@ async function startLighter() {
   logger.info('Listening for incoming launch intents and XAudio commands...');
 }
 
-startLighter().catch(console.error);
+if (require.main === module) {
+  startLighter().catch(console.error);
+}
+
+module.exports = {
+  parseCliArgs,
+  startLighter,
+};

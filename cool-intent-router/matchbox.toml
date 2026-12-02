@@ -3,5 +3,9 @@ id = "cool-intent-router"
 name = "XIntent Policy Engine & Rerouter"
 description = "Evaluates security policies, channels, and Super-I intent redirection"
 
+[provides."intent-router"]
+exec = "bun index.js"
+priority = 100
+
 [intents]
 "bus.RouteIntent" = { type = "application/json" }

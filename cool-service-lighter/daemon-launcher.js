@@ -6,7 +6,8 @@ const path = require('path');
 const xintent = require('../x11-promises/xintent');
 const { Logger } = require('../server-tools');
 const logger = new Logger({ module: 'daemon-launcher' });
-const { spawnRuntime, trackChild } = require('./process-supervisor');
+const { spawnRuntime, spawnProvider, trackChild } = require('./process-supervisor');
+const registry = require('./intent-registry');
 
 function checkHttpBridge(port = 12345) {
   return new Promise((resolve) => {
@@ -21,19 +22,28 @@ function checkHttpBridge(port = 12345) {
   });
 }
 
-async function ensureXBusDaemon(X, root) {
+async function ensureXBusDaemon(X, root, options = {}) {
+  const {
+    busmaster: requestedBusmaster = process.env.XCHANNEL_BUSMASTER,
+    intentRouter: requestedPolicyRouter = process.env.INTENT_ROUTER,
+    replace = false,
+  } = options;
+
   let routerWin = await xintent.connectToRouter(X, root, 0);
   if (!routerWin) {
-    logger.info('[cool-service-lighter] xbus-daemon not detected on XCHANNEL atom. Auto-launching xbus-daemon...');
-    const busDir = path.join(__dirname, '../xbus-daemon');
-    const busEntryFile = path.join(busDir, 'index.js');
-
-    if (fs.existsSync(busEntryFile)) {
-      spawnRuntime(busEntryFile, busDir);
+    const busmasterProvider = registry.resolveProvider('xchannel-busmaster', requestedBusmaster);
+    if (busmasterProvider) {
+      logger.info(
+        `[cool-service-lighter] xchannel-busmaster not detected on XCHANNEL atom. Auto-launching '${busmasterProvider.packageId}'...`
+      );
+      spawnProvider(busmasterProvider, { extraArgs: replace ? ['--replace'] : [] });
     } else {
-      const routerDir = path.join(__dirname, '../cool-intent-router');
-      const entryFile = path.join(routerDir, 'index.js');
-      spawnRuntime(entryFile, routerDir);
+      logger.warn('[cool-service-lighter] No package provides xchannel-busmaster; falling back to ../xbus-daemon/index.js');
+      const busDir = path.join(__dirname, '../xbus-daemon');
+      const busEntryFile = path.join(busDir, 'index.js');
+      if (fs.existsSync(busEntryFile)) {
+        spawnRuntime(busEntryFile, busDir);
+      }
     }
 
     routerWin = await new Promise((resolve) => {
@@ -56,26 +66,38 @@ async function ensureXBusDaemon(X, root) {
     });
 
     if (routerWin) {
-      logger.info(`[cool-service-lighter] Connected to auto-launched xbus-daemon (0x${routerWin.toString(16)})`);
+      logger.info(`[cool-service-lighter] Connected to auto-launched xchannel-busmaster (0x${routerWin.toString(16)})`);
     } else {
-      logger.warn('[cool-service-lighter] xbus-daemon startup timed out.');
+      logger.warn('[cool-service-lighter] xchannel-busmaster startup timed out.');
     }
   } else {
-    logger.info(`[cool-service-lighter] Connected to existing xbus-daemon (0x${routerWin.toString(16)})`);
+    logger.info(`[cool-service-lighter] Connected to existing xchannel-busmaster (0x${routerWin.toString(16)})`);
   }
 
-  const routerDir = path.join(__dirname, '../cool-intent-router');
-  const routerEntryFile = path.join(routerDir, 'index.js');
-  if (fs.existsSync(routerEntryFile)) {
-    logger.info('[cool-service-lighter] Auto-launching cool-intent-router Policy Engine...');
-    spawnRuntime(routerEntryFile, routerDir);
+  const policyAtom = await X.InternAtom(false, 'XINTENT_POLICY_ROUTER');
+  const existingPolicyOwner = await X.GetSelectionOwner(policyAtom);
+  if (existingPolicyOwner && !replace) {
+    logger.info(
+      `[cool-service-lighter] Intent policy router already active on XINTENT_POLICY_ROUTER (0x${existingPolicyOwner.toString(16)}), skipping auto-launch.`
+    );
+    return routerWin;
+  }
+
+  const policyProvider = registry.resolveProvider('intent-router', requestedPolicyRouter);
+  if (policyProvider) {
+    logger.info(
+      `[cool-service-lighter] Auto-launching intent-router provider '${policyProvider.packageId}'${replace ? ' (--replace)' : ''}...`
+    );
+    spawnProvider(policyProvider, { extraArgs: replace ? ['--replace'] : [] });
+  } else {
+    logger.warn('[cool-service-lighter] No package provides intent-router; skipping policy engine launch.');
   }
 
   return routerWin;
 }
 
-async function ensureXIntentRouter(X, root) {
-  return ensureXBusDaemon(X, root);
+async function ensureXIntentRouter(X, root, options = {}) {
+  return ensureXBusDaemon(X, root, options);
 }
 
 async function ensureHttpBridge() {
@@ -118,24 +140,30 @@ async function ensureXdgPortalBridge() {
   }
 }
 
-async function ensureXBlobHost(X, root) {
+async function ensureXBlobHost(X, root, options = {}) {
+  const {
+    blobHost: requestedBlobHost = process.env.BLOB_HOST,
+    replace = false,
+  } = options;
+
   const hostname = xintent.getLocalHostname();
   const hostAtom = await X.InternAtom(false, `XBLOB_HOST_${hostname}`);
   let owner = await X.GetSelectionOwner(hostAtom);
-  if (owner) {
-    logger.info(`[cool-service-lighter] cool-blob-host already active for '${hostname}' (0x${owner.toString(16)})`);
+  if (owner && !replace) {
+    logger.info(`[cool-service-lighter] blob-host already active for '${hostname}' (0x${owner.toString(16)})`);
     return owner;
   }
 
-  const blobHostDir = path.join(__dirname, '../cool-blob-host');
-  const entryFile = path.join(blobHostDir, 'index.js');
-  if (!fs.existsSync(entryFile)) {
-    logger.warn(`[cool-service-lighter] cool-blob-host entrypoint not found at ${entryFile}`);
+  const blobHostProvider = registry.resolveProvider('blob-host', requestedBlobHost);
+  if (!blobHostProvider) {
+    logger.warn(`[cool-service-lighter] No package provides blob-host; skipping launch for '${hostname}'`);
     return 0;
   }
 
-  logger.info(`[cool-service-lighter] Auto-launching cool-blob-host for '${hostname}'...`);
-  spawnRuntime(entryFile, blobHostDir);
+  logger.info(
+    `[cool-service-lighter] Auto-launching blob-host provider '${blobHostProvider.packageId}' for '${hostname}'${replace ? ' (--replace)' : ''}...`
+  );
+  spawnProvider(blobHostProvider, { extraArgs: replace ? ['--replace'] : [] });
 
   const deadline = Date.now() + 5000;
   while (Date.now() < deadline) {
@@ -144,12 +172,12 @@ async function ensureXBlobHost(X, root) {
     if (owner) {
       const sockPath = await xintent.getXBlobSocketPath(X, owner);
       if (sockPath && fs.existsSync(sockPath)) {
-        logger.info(`[cool-service-lighter] cool-blob-host ready (0x${owner.toString(16)}, sock=${sockPath})`);
+        logger.info(`[cool-service-lighter] blob-host '${blobHostProvider.packageId}' ready (0x${owner.toString(16)}, sock=${sockPath})`);
         return owner;
       }
     }
   }
-  logger.warn(`[cool-service-lighter] Timed out waiting for cool-blob-host '${hostname}' socket`);
+  logger.warn(`[cool-service-lighter] Timed out waiting for blob-host '${blobHostProvider.packageId}' ('${hostname}') socket`);
   return owner || 0;
 }
 

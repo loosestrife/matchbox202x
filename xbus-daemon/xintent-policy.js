@@ -2,9 +2,140 @@
 const { Logger } = require('../server-tools');
 const logger = new Logger({ module: 'xintent-policy' });
 const policyEngine = require('../cool-intent-router');
-const { widString } = require('../x11-promises/xintent');
+const xintent = require('../x11-promises/xintent');
+const { widString } = xintent;
 
-async function queryPolicyEngineDecision({ xchannelFrame, senderWin, intent, parsedPayload, availableTargets }) {
+const DEFAULT_POLICY_TIMEOUT_MS = parseInt(process.env.INTENT_POLICY_TIMEOUT_MS || '30000', 10);
+let nextPolicyRequestSeq = 1;
+const pendingPolicyRequests = new Map(); // requestId -> { resolve, timer, policyWin }
+
+function resolvePolicyResponse(parsedPayload) {
+  if (!parsedPayload || typeof parsedPayload !== 'object') return false;
+  const reqId = parsedPayload.requestId;
+  if (reqId === undefined || reqId === null) return false;
+  const key = String(reqId);
+  const waiter = pendingPolicyRequests.get(key);
+  if (!waiter) return false;
+  clearTimeout(waiter.timer);
+  pendingPolicyRequests.delete(key);
+  waiter.resolve(parsedPayload);
+  return true;
+}
+
+function cancelPendingPolicyRequestsForWindow(destroyedWin) {
+  if (!destroyedWin) return;
+  for (const [key, waiter] of pendingPolicyRequests.entries()) {
+    if (waiter.policyWin === destroyedWin) {
+      clearTimeout(waiter.timer);
+      pendingPolicyRequests.delete(key);
+      waiter.resolve(null);
+    }
+  }
+}
+
+async function getActivePolicyRouterWindow(X) {
+  if (!X) return 0;
+  try {
+    const atom = xintent.atoms.XINTENT_POLICY_ROUTER || (await X.InternAtom(false, 'XINTENT_POLICY_ROUTER'));
+    if (atom) xintent.atoms.XINTENT_POLICY_ROUTER = atom;
+    if (!atom) return 0;
+    const owner = await X.GetSelectionOwner(atom);
+    return owner || 0;
+  } catch (err) {
+    logger.warn(`Failed querying XINTENT_POLICY_ROUTER selection owner: ${err.message}`);
+    return 0;
+  }
+}
+
+async function queryExternalPolicyDaemon({
+  X,
+  routerWin,
+  sendXIntentIntentV0,
+  policyWin,
+  senderWin,
+  intent,
+  parsedPayload,
+  availableTargets,
+  launchableTargets,
+}) {
+  if (!X || !routerWin || !sendXIntentIntentV0 || !policyWin) return null;
+  const requestId = `policy-${Date.now()}-${nextPolicyRequestSeq++}`;
+  const timeoutMs = Number.isFinite(DEFAULT_POLICY_TIMEOUT_MS) && DEFAULT_POLICY_TIMEOUT_MS > 0 ? DEFAULT_POLICY_TIMEOUT_MS : 30000;
+
+  return new Promise(async (resolve) => {
+    const timer = setTimeout(() => {
+      if (pendingPolicyRequests.has(requestId)) {
+        pendingPolicyRequests.delete(requestId);
+        logger.warn(`[intent-router] Policy daemon ${widString(policyWin)} timed out on bus.RouteIntent (${requestId}) for ${intent}`);
+        resolve(null);
+      }
+    }, timeoutMs);
+
+    pendingPolicyRequests.set(requestId, { resolve, timer, policyWin });
+
+    try {
+      await sendXIntentIntentV0(X, routerWin, {
+        targetWin: policyWin,
+        senderWin: routerWin,
+        channel: 0,
+        controlWord: 1, // SYN
+        payload: {
+          intent: 'bus.RouteIntent',
+          requestId,
+          senderApp: widString(senderWin),
+          senderWin,
+          requestedIntent: intent,
+          payload: parsedPayload,
+          availableTargets,
+          launchableTargets,
+        },
+      });
+    } catch (err) {
+      if (pendingPolicyRequests.has(requestId)) {
+        clearTimeout(timer);
+        pendingPolicyRequests.delete(requestId);
+      }
+      logger.error(`Error dispatching bus.RouteIntent to policy daemon ${widString(policyWin)}: ${err.message}`);
+      resolve(null);
+    }
+  });
+}
+
+async function queryPolicyEngineDecision({
+  X,
+  routerWin,
+  sendXIntentIntentV0,
+  xchannelFrame,
+  senderWin,
+  intent,
+  parsedPayload,
+  availableTargets,
+  launchableTargets = [],
+}) {
+  const policyWin = await getActivePolicyRouterWindow(X);
+  const canQueryExternal =
+    Boolean(policyWin) &&
+    intent !== 'bus.RouteIntent' &&
+    senderWin !== policyWin &&
+    policyWin !== routerWin;
+
+  if (canQueryExternal) {
+    const extDecision = await queryExternalPolicyDaemon({
+      X,
+      routerWin,
+      sendXIntentIntentV0,
+      policyWin,
+      senderWin,
+      intent,
+      parsedPayload,
+      availableTargets,
+      launchableTargets,
+    });
+    if (extDecision) {
+      return extDecision;
+    }
+  }
+
   if (!policyEngine || typeof policyEngine.handleRouteIntent !== 'function') {
     return null;
   }
@@ -15,6 +146,7 @@ async function queryPolicyEngineDecision({ xchannelFrame, senderWin, intent, par
       requestedIntent: intent,
       payload: parsedPayload,
       availableTargets,
+      launchableTargets,
     });
   } catch (err) {
     logger.error(`Error in PolicyEngine handleRouteIntent: ${err.message}`);
@@ -185,20 +317,42 @@ async function evaluateRoutePolicy(ctx) {
     parsedPayload,
     intentRegistry,
     windowRegistry,
+    lighterRegistry,
     formatActionString,
+    sendXIntentIntentV0,
+    X,
+    routerWin,
   } = ctx;
   const { senderWin } = xchannelFrame;
   const actionStr = formatActionString ? formatActionString(xchannelFrame) : intent;
   const registryEntries = intentRegistry[intent] || [];
   const availableTargets = registryEntries.map((e) => e.matchboxToml?.app?.id).filter(Boolean);
+  const lighterEntries = lighterRegistry?.[intent] || [];
+  const launchableTargets = lighterEntries
+    .map((e) => e.packageName || e.name)
+    .filter(Boolean);
 
   const routeDecision = await queryPolicyEngineDecision({
+    X,
+    routerWin,
+    sendXIntentIntentV0,
     xchannelFrame,
     senderWin,
     intent,
     parsedPayload,
     availableTargets,
+    launchableTargets,
   });
+
+  if (routeDecision?.decision === 'handled') {
+    logger.info(`[intent-router] PolicyEngine directly handled intent ${intent} (handledBy: ${routeDecision.handledBy || 'policy-router'})`);
+    return {
+      status: 'handled',
+      decision: 'handled',
+      handledBy: routeDecision.handledBy || 'policy-router',
+      responsePayload: routeDecision.responsePayload || null,
+    };
+  }
 
   if (isRejectedDecision(routeDecision?.decision)) {
     logger.info(`[intent-router] PolicyEngine rejected intent ${intent} (decision: ${routeDecision.decision})`);
@@ -212,7 +366,7 @@ async function evaluateRoutePolicy(ctx) {
       windowRegistry,
       intent,
       targetAppId,
-      ctx.lighterRegistry?.[intent] || []
+      lighterEntries
     );
     if (selectedEntry) {
       return { status: 'matched', selectedEntry, targetAppId };
@@ -224,4 +378,7 @@ async function evaluateRoutePolicy(ctx) {
 
 module.exports = {
   evaluateRoutePolicy,
+  resolvePolicyResponse,
+  cancelPendingPolicyRequestsForWindow,
+  getActivePolicyRouterWindow,
 };

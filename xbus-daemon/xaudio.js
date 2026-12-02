@@ -75,7 +75,7 @@ const handleXAudioPlayV0 = {
     const isSyn = (controlWord & 1) !== 0;
 
     let channelObj = xchannel.getChannelForMessage(parsed);
-    if (isSyn && !channelObj) {
+    if (isSyn && !channelObj && channel > 0) {
       channelObj = xchannel.newChannel(senderWin, channel, parsed);
     }
 

@@ -15,6 +15,49 @@ const MATCHBOX_PATH = [
 
 const intentRegistry = {};
 const packageRegistry = {};
+const providesRegistry = {};
+
+function extractProvides(parsed) {
+  const entries = new Map();
+
+  const addEntry = (serviceName, cfg) => {
+    if (!serviceName || typeof serviceName !== 'string') return;
+    if (cfg && typeof cfg === 'object' && !Array.isArray(cfg)) {
+      entries.set(serviceName, {
+        exec: cfg.exec || null,
+        args: Array.isArray(cfg.args) ? cfg.args : [],
+        env: cfg.env && typeof cfg.env === 'object' ? cfg.env : null,
+        execDir: cfg.execDir || null,
+        priority: Number.isFinite(Number(cfg.priority)) ? Number(cfg.priority) : 0,
+      });
+    } else if (cfg !== false) {
+      entries.set(serviceName, {
+        exec: null,
+        args: [],
+        env: null,
+        execDir: null,
+        priority: 0,
+      });
+    }
+  };
+
+  if (Array.isArray(parsed.app?.provides)) {
+    for (const serviceName of parsed.app.provides) {
+      addEntry(serviceName, true);
+    }
+  }
+  if (Array.isArray(parsed.provides)) {
+    for (const serviceName of parsed.provides) {
+      addEntry(serviceName, true);
+    }
+  } else if (parsed.provides && typeof parsed.provides === 'object') {
+    for (const [serviceName, cfg] of Object.entries(parsed.provides)) {
+      addEntry(serviceName, cfg);
+    }
+  }
+
+  return entries;
+}
 
 function registerPackage(tomlPath) {
   try {
@@ -39,6 +82,20 @@ function registerPackage(tomlPath) {
         }
       }        
     }
+    const providedServices = extractProvides(parsed);
+    for (const [serviceName, cfg] of providedServices.entries()) {
+      if (!providesRegistry[serviceName]) {
+        providesRegistry[serviceName] = [];
+      }
+      if (!providesRegistry[serviceName].some((entry) => entry.packageId === packageId)) {
+        providesRegistry[serviceName].push({
+          packageId,
+          serviceName,
+          ...cfg,
+          pkg: parsed,
+        });
+      }
+    }
   } catch (err) {
     logger.error(`Failed to parse TOML at ${tomlPath}:`, err);
   }
@@ -46,7 +103,7 @@ function registerPackage(tomlPath) {
 
 function buildRegistries() {
   logger.info('rebuilding package registry with path', MATCHBOX_PATH);
-  [intentRegistry, packageRegistry].forEach(r =>
+  [intentRegistry, packageRegistry, providesRegistry].forEach(r =>
     Object.keys(r).forEach(k =>
       delete r[k]
     )
@@ -70,7 +127,43 @@ function buildRegistries() {
       }
     }
   }
-  logger.info('Package registry built:', { intentRegistry, packages: Object.keys(packageRegistry) });
+  for (const serviceName of Object.keys(providesRegistry)) {
+    providesRegistry[serviceName].sort((a, b) => {
+      if (b.priority !== a.priority) return b.priority - a.priority;
+      return a.packageId.localeCompare(b.packageId);
+    });
+  }
+  const providesSummary = Object.fromEntries(
+    Object.entries(providesRegistry).map(([svc, list]) => [svc, list.map((p) => p.packageId)])
+  );
+  logger.info('Package registry built:', {
+    intentRegistry,
+    providesRegistry: providesSummary,
+    packages: Object.keys(packageRegistry),
+  });
+}
+
+function getProviders(serviceName) {
+  return providesRegistry[serviceName] || [];
+}
+
+function resolveProvider(serviceName, preferredPackageId) {
+  const providers = getProviders(serviceName);
+  if (providers.length === 0) {
+    return null;
+  }
+  if (preferredPackageId) {
+    const match = providers.find(
+      (p) => p.packageId === preferredPackageId || path.basename(p.pkg._path || '') === preferredPackageId
+    );
+    if (match) {
+      return match;
+    }
+    logger.warn(
+      `Unknown provider '${preferredPackageId}' for service '${serviceName}' (available: ${providers.map((p) => p.packageId).join(', ')}). Falling back to '${providers[0].packageId}'.`
+    );
+  }
+  return providers[0];
 }
 
 buildRegistries();
@@ -85,7 +178,9 @@ function genServicesManifesto() {
     const pak = packageRegistry[pakName];
     const hasCards = Array.isArray(pak.cards) && pak.cards.length > 0;
     const mainCard = pak.app?.main?.card || (hasCards ? pak.cards[0]?.id : null);
-    if(!pak.intents && !hasCards && !mainCard){
+    const providedServices = Array.from(extractProvides(pak).keys());
+    const hasProvides = providedServices.length > 0;
+    if(!pak.intents && !hasCards && !mainCard && !hasProvides){
       continue;
     }
     xintentServicesManifesto.packages[pakName] = {
@@ -102,6 +197,9 @@ function genServicesManifesto() {
         .map((c) => (typeof c === 'string' ? c : c?.id))
         .filter(Boolean);
     }
+    if (hasProvides) {
+      xintentServicesManifesto.packages[pakName].provides = providedServices;
+    }
     if (pak.intents) {
       for(const intent in pak.intents){
         xintentServicesManifesto.packages[pakName].intents[intent] = pak.intents[intent];
@@ -111,4 +209,12 @@ function genServicesManifesto() {
 }
 genServicesManifesto();
 
-module.exports = {intentRegistry, packageRegistry, buildRegistries, xintentServicesManifesto};
+module.exports = {
+  intentRegistry,
+  packageRegistry,
+  providesRegistry,
+  buildRegistries,
+  getProviders,
+  resolveProvider,
+  xintentServicesManifesto,
+};

@@ -1,0 +1,8 @@
+[app]
+id = "xbus-daemon"
+name = "XChannel Busmaster"
+description = "X11 control-plane busmaster for XChannel, XIntent, XBlob, and XAudio"
+
+[provides."xchannel-busmaster"]
+exec = "bun index.js"
+priority = 100
