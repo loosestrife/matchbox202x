@@ -3,8 +3,14 @@ package org.xintent.flammenwerfer
 import android.content.Context
 import android.util.Log
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
+import org.json.JSONArray
 import org.json.JSONObject
+import org.xintent.flammenwerfer.config.BridgeConfig
+import org.xintent.flammenwerfer.config.BridgeRegistry
 import org.xintent.flammenwerfer.config.XIntentPreferences
 import org.xintent.flammenwerfer.core.XIntentLogManager
 import org.xintent.flammenwerfer.protocol.XIntentProtocolParser
@@ -60,6 +66,9 @@ object XIntentCatalogParser {
                     description = appObj.optString("description", ""),
                     mainCard = mainCard,
                     cards = parseCardNames(appObj, mainCard),
+                    bridgeId = appObj.optString("_bridgeId", ""),
+                    bridgeName = appObj.optString("_bridgeName", ""),
+                    bridgeUrl = appObj.optString("_bridgeUrl", ""),
                 )
             )
         }
@@ -111,6 +120,9 @@ object XIntentCatalogParser {
             description = desc,
             accept = acceptStr,
             supportsMediaPlay = supportsPlay,
+            bridgeId = appObj?.optString("_bridgeId", "").orEmpty(),
+            bridgeName = appObj?.optString("_bridgeName", "").orEmpty(),
+            bridgeUrl = appObj?.optString("_bridgeUrl", "").orEmpty(),
         )
     }
 
@@ -195,23 +207,95 @@ object XIntentCatalogParser {
                 name = friendlyName,
                 description = appObj?.optString("description", "Remote Media Renderer") ?: "Remote Media Renderer",
                 accept = acceptStr,
+                bridgeId = appObj?.optString("_bridgeId", "").orEmpty(),
+                bridgeName = appObj?.optString("_bridgeName", "").orEmpty(),
+                bridgeUrl = appObj?.optString("_bridgeUrl", "").orEmpty(),
             )
         }
     }
 
-    suspend fun fetchApiTags(context: Context): XIntentClient.Result {
-        val body = fetchRemoteTagsJson(context)
-        return if (body != null) {
-            XIntentClient.Result(success = true, responseBody = body)
-        } else {
-            XIntentClient.Result(success = false, errorMessage = "Network error")
+    fun mergeTagsResponses(perBridgeResponses: List<Pair<BridgeConfig, String>>): String {
+        val mergedApps = JSONObject()
+        val mergedIntents = linkedMapOf<String, LinkedHashSet<String>>()
+        val bridgesMeta = JSONObject()
+        val multipleBridges = perBridgeResponses.size > 1
+
+        for ((bridge, rawBody) in perBridgeResponses) {
+            val root = extractRootObject(rawBody) ?: continue
+            val bridgeApps = root.optJSONObject("apps")
+            val bridgeIntents = root.optJSONObject("intents")
+            val keyRewrite = mutableMapOf<String, String>()
+            val ownedAppIds = mutableListOf<String>()
+
+            if (bridgeApps != null) {
+                val keys = bridgeApps.keys()
+                while (keys.hasNext()) {
+                    val originalKey = keys.next()
+                    val appObj = bridgeApps.optJSONObject(originalKey) ?: continue
+                    val targetKey = if (mergedApps.has(originalKey) && !originalKey.contains(':')) {
+                        "${bridge.name}:$originalKey"
+                    } else {
+                        originalKey
+                    }
+                    keyRewrite[originalKey] = targetKey
+                    val copyObj = JSONObject(appObj.toString()).apply {
+                        put("_bridgeId", bridge.id)
+                        put("_bridgeName", bridge.name)
+                        put("_bridgeUrl", bridge.normalizedUrl)
+                        if (multipleBridges && !optString("name", "").contains("(${bridge.name})")) {
+                            val baseName = optString("name", originalKey).ifBlank { originalKey }
+                            put("name", "$baseName (${bridge.name})")
+                        }
+                    }
+                    mergedApps.put(targetKey, copyObj)
+                    ownedAppIds.add(targetKey)
+                }
+            }
+
+            if (bridgeIntents != null) {
+                val intentKeys = bridgeIntents.keys()
+                while (intentKeys.hasNext()) {
+                    val intentName = intentKeys.next()
+                    val appArr = bridgeIntents.optJSONArray(intentName) ?: continue
+                    val set = mergedIntents.getOrPut(intentName) { linkedSetOf() }
+                    for (i in 0 until appArr.length()) {
+                        val rawAppId = appArr.optString(i).trim()
+                        if (rawAppId.isBlank()) continue
+                        val mappedId = keyRewrite[rawAppId] ?: rawAppId
+                        set.add(mappedId)
+                        ownedAppIds.add(mappedId)
+                    }
+                }
+            }
+
+            BridgeRegistry.replaceCatalogMappingsForBridge(bridge.id, ownedAppIds)
+            bridgesMeta.put(
+                bridge.id,
+                JSONObject().apply {
+                    put("name", bridge.name)
+                    put("url", bridge.normalizedUrl)
+                }
+            )
         }
+
+        val intentsJson = JSONObject()
+        for ((intentName, appSet) in mergedIntents) {
+            val arr = JSONArray()
+            appSet.forEach { arr.put(it) }
+            intentsJson.put(intentName, arr)
+        }
+
+        return JSONObject().apply {
+            put("apps", mergedApps)
+            put("intents", intentsJson)
+            put("bridges", bridgesMeta)
+        }.toString(2)
     }
 
-    suspend fun fetchRemoteTagsJson(context: Context): String? = withContext(Dispatchers.IO) {
-        val fullUrl = "${XIntentPreferences.getServerUrl(context)}/api/tags"
-        val logPrefix = "[GET /api/tags]"
-        XIntentLogManager.addLog("$logPrefix Fetching remote capabilities...")
+    private fun fetchSingleBridgeTags(bridge: BridgeConfig): String? {
+        val fullUrl = "${bridge.normalizedUrl}/api/tags"
+        val logPrefix = "[GET /api/tags ${bridge.name}]"
+        XIntentLogManager.addLog("$logPrefix Fetching remote capabilities from $fullUrl...")
 
         try {
             val connection = (URL(fullUrl).openConnection() as HttpURLConnection).apply {
@@ -226,13 +310,37 @@ object XIntentCatalogParser {
 
             if (code in 200..299 && text.isNotBlank()) {
                 XIntentLogManager.addLog("$logPrefix SUCCESS -> Fetched capability tags")
-                return@withContext text
+                return text
             }
             XIntentLogManager.addLog("$logPrefix FAILED ($code): $text")
         } catch (e: Exception) {
             Log.e(TAG, "Error fetching /api/tags from $fullUrl", e)
             XIntentLogManager.addLog("$logPrefix ERROR: ${e.message}")
         }
-        null
+        return null
+    }
+
+    suspend fun fetchApiTags(context: Context): XIntentClient.Result {
+        val body = fetchRemoteTagsJson(context)
+        return if (body != null) {
+            XIntentClient.Result(success = true, responseBody = body)
+        } else {
+            XIntentClient.Result(success = false, errorMessage = "Network error")
+        }
+    }
+
+    suspend fun fetchRemoteTagsJson(context: Context): String? = withContext(Dispatchers.IO) {
+        val bridges = XIntentPreferences.getActiveBridges(context).ifEmpty {
+            listOf(XIntentPreferences.getPrimaryBridge(context))
+        }
+        val fetched = coroutineScope {
+            bridges.map { bridge ->
+                async(Dispatchers.IO) {
+                    fetchSingleBridgeTags(bridge)?.let { bridge to it }
+                }
+            }.awaitAll().filterNotNull()
+        }
+        if (fetched.isEmpty()) return@withContext null
+        mergeTagsResponses(fetched)
     }
 }

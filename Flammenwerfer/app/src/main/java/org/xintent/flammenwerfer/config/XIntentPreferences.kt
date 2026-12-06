@@ -1,10 +1,23 @@
 package org.xintent.flammenwerfer.config
 
 import android.content.Context
+import org.json.JSONArray
+import org.json.JSONObject
+
+data class BridgeConfig(
+    val id: String,
+    val name: String,
+    val url: String,
+    val active: Boolean = true,
+) {
+    val normalizedUrl: String
+        get() = url.trim().removeSuffix("/")
+}
 
 object XIntentPreferences {
     private const val PREFS_NAME = "xintent_prefs"
     private const val KEY_SERVER_URL = "server_url"
+    private const val KEY_BRIDGES_JSON = "bridges_json"
     private const val KEY_HOSTNAME = "hostname"
     private const val KEY_UDP_PORT = "udp_wake_port"
     private const val KEY_LOCAL_FS = "use_local_fs"
@@ -22,6 +35,62 @@ object XIntentPreferences {
     const val DEFAULT_HOSTNAME = "user-phone"
     const val DEFAULT_UDP_PORT = 12346
     const val DEFAULT_REMOTE_DEVICE = "user-desktop"
+    const val REMOTE_MODE_PREFIX = "remote:"
+
+    fun remoteModeFor(connectionName: String): String = "$REMOTE_MODE_PREFIX${connectionName.trim()}"
+
+    fun extractRemoteTarget(mode: String): String? =
+        if (mode.startsWith(REMOTE_MODE_PREFIX)) {
+            mode.removePrefix(REMOTE_MODE_PREFIX).trim().takeIf { it.isNotBlank() }
+        } else {
+            null
+        }
+
+    fun isRemoteRoutingMode(mode: String): Boolean =
+        mode.startsWith(REMOTE_MODE_PREFIX) || mode.contains("Remote", ignoreCase = true)
+
+    fun serializeBridges(bridges: List<BridgeConfig>): String {
+        val arr = JSONArray()
+        for (bridge in bridges) {
+            arr.put(
+                JSONObject().apply {
+                    put("id", bridge.id)
+                    put("name", bridge.name)
+                    put("url", bridge.normalizedUrl)
+                    put("active", bridge.active)
+                }
+            )
+        }
+        return arr.toString()
+    }
+
+    fun parseBridgesJson(rawJson: String?): List<BridgeConfig> {
+        if (rawJson.isNullOrBlank()) return emptyList()
+        return try {
+            val arr = JSONArray(rawJson)
+            val result = mutableListOf<BridgeConfig>()
+            for (i in 0 until arr.length()) {
+                val obj = arr.optJSONObject(i) ?: continue
+                val name = obj.optString("name", "").trim()
+                val url = obj.optString("url", "").trim().removeSuffix("/")
+                if (name.isBlank() && url.isBlank()) continue
+                val id = obj.optString("id", "").trim().ifBlank {
+                    name.ifBlank { "bridge-$i" }
+                }
+                result.add(
+                    BridgeConfig(
+                        id = id,
+                        name = name.ifBlank { id },
+                        url = url,
+                        active = obj.optBoolean("active", true),
+                    )
+                )
+            }
+            result
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
 
     private fun getString(context: Context, key: String, default: String): String =
         context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -51,11 +120,73 @@ object XIntentPreferences {
         return getString(context, modeKey, fallback)
     }
 
-    fun getServerUrl(context: Context): String =
-        getString(context, KEY_SERVER_URL, DEFAULT_SERVER_URL)
+    fun getBridges(context: Context): List<BridgeConfig> {
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val raw = prefs.getString(KEY_BRIDGES_JSON, null)
+        if (raw != null) {
+            return parseBridgesJson(raw)
+        }
+        val legacyUrl = getString(context, KEY_SERVER_URL, DEFAULT_SERVER_URL).removeSuffix("/")
+        val legacyName = getString(context, KEY_DEFAULT_REMOTE_DEVICE, DEFAULT_REMOTE_DEVICE)
+        return listOf(
+            BridgeConfig(
+                id = legacyName,
+                name = legacyName,
+                url = legacyUrl,
+                active = true,
+            )
+        )
+    }
 
-    fun setServerUrl(context: Context, url: String) =
-        setString(context, KEY_SERVER_URL, url.trim().removeSuffix("/"))
+    fun setBridges(context: Context, bridges: List<BridgeConfig>) {
+        val cleaned = bridges.mapIndexed { idx, b ->
+            val trimmedName = b.name.trim().ifBlank { "bridge-${idx + 1}" }
+            val trimmedId = b.id.trim().ifBlank { trimmedName }
+            b.copy(
+                id = trimmedId,
+                name = trimmedName,
+                url = b.normalizedUrl,
+            )
+        }
+        val primary = cleaned.firstOrNull { it.active && it.url.isNotBlank() }
+            ?: cleaned.firstOrNull { it.url.isNotBlank() }
+        val editor = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit()
+            .putString(KEY_BRIDGES_JSON, serializeBridges(cleaned))
+        if (primary != null) {
+            editor.putString(KEY_SERVER_URL, primary.normalizedUrl)
+            editor.putString(KEY_DEFAULT_REMOTE_DEVICE, primary.name)
+        }
+        editor.apply()
+    }
+
+    fun getActiveBridges(context: Context): List<BridgeConfig> =
+        getBridges(context).filter { it.active && it.normalizedUrl.isNotBlank() }
+
+    fun getPrimaryBridge(context: Context): BridgeConfig =
+        getActiveBridges(context).firstOrNull()
+            ?: getBridges(context).firstOrNull { it.normalizedUrl.isNotBlank() }
+            ?: BridgeConfig(
+                id = DEFAULT_REMOTE_DEVICE,
+                name = DEFAULT_REMOTE_DEVICE,
+                url = DEFAULT_SERVER_URL,
+                active = true,
+            )
+
+    fun getServerUrl(context: Context): String =
+        getPrimaryBridge(context).normalizedUrl.ifBlank { DEFAULT_SERVER_URL }
+
+    fun setServerUrl(context: Context, url: String) {
+        val cleanUrl = url.trim().removeSuffix("/")
+        val current = getBridges(context).toMutableList()
+        if (current.isEmpty()) {
+            val defaultName = getDefaultRemoteDevice(context)
+            current.add(BridgeConfig(id = defaultName, name = defaultName, url = cleanUrl, active = true))
+        } else {
+            val idx = current.indexOfFirst { it.active }.takeIf { it >= 0 } ?: 0
+            current[idx] = current[idx].copy(url = cleanUrl)
+        }
+        setBridges(context, current)
+    }
 
     fun getHostname(context: Context): String =
         getString(context, KEY_HOSTNAME, DEFAULT_HOSTNAME)

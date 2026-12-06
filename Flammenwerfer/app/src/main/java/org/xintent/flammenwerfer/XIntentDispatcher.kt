@@ -7,10 +7,13 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.WebSocket
 import org.json.JSONObject
+import org.xintent.flammenwerfer.config.BridgeConfig
+import org.xintent.flammenwerfer.config.BridgeRegistry
 import org.xintent.flammenwerfer.config.XIntentPreferences
 import org.xintent.flammenwerfer.core.XIntentLogManager
 import org.xintent.flammenwerfer.net.XIntentTransport
 import org.xintent.flammenwerfer.protocol.XIntentProtocolParser
+import org.xintent.flammenwerfer.storage.XBlobNatManager
 import org.xintent.flammenwerfer.storage.XIntentBlobClient
 import java.io.BufferedReader
 import java.io.InputStream
@@ -147,15 +150,25 @@ object XIntentDispatcher {
         return HttpRawResponse(code, fullTranscript.toString().toByteArray(Charsets.UTF_8))
     }
 
-    fun handleWebSocketRawBytes(webSocket: WebSocket, rawBytes: ByteArray, context: Context) {
+    fun handleWebSocketRawBytes(
+        webSocket: WebSocket,
+        rawBytes: ByteArray,
+        context: Context,
+        originBridge: BridgeConfig? = null,
+    ) {
         XIntentTransport.resetWsIdleTimer(context) { XIntentTransport.disconnectWebSocket() }
         val (jsonList, _) = XIntentProtocolParser.parseMultipartRawBytes(rawBytes)
         for (json in jsonList) {
-            dispatchIncomingWebSocketFrame(webSocket, json, context)
+            dispatchIncomingWebSocketFrame(webSocket, json, context, originBridge)
         }
     }
 
-    private fun dispatchIncomingWebSocketFrame(webSocket: WebSocket, json: JSONObject, context: Context) {
+    private fun dispatchIncomingWebSocketFrame(
+        webSocket: WebSocket,
+        json: JSONObject,
+        context: Context,
+        originBridge: BridgeConfig?,
+    ) {
         val intentName = json.optString("intent", json.optString("event", ""))
         val txId = json.optInt("txId", 0)
         when (intentName) {
@@ -166,9 +179,9 @@ object XIntentDispatcher {
             "ui.TextToSpeech" ->
                 if (XIntentPreferences.isLocalTtsEnabled(context)) handleWsTts(webSocket, json, txId)
             "ui.Copy", "fs.SendTo" ->
-                handleWsDataTransfer(webSocket, json, txId, intentName, context)
+                handleWsDataTransfer(webSocket, json, txId, intentName, context, originBridge)
             "sys.LiveMigrate", "xhtml.LiveMigrate", "xhtml.LoadCard" ->
-                handleWsLiveMigrateOrLoadCard(webSocket, json, txId, intentName, context)
+                handleWsLiveMigrateOrLoadCard(webSocket, json, txId, intentName, context, originBridge)
             "sys.LiveMigrateComplete" ->
                 XIntentLogManager.addLog("[sys.LiveMigrateComplete ✅] Completed incoming live migration for ${json.optString("newCardWin", "")}")
         }
@@ -180,13 +193,15 @@ object XIntentDispatcher {
         txId: Int,
         intentName: String,
         context: Context,
+        originBridge: BridgeConfig?,
     ) {
         val cardApp = json.optString("cardApp", json.optString("appId", "cool-terminal")).ifBlank { "cool-terminal" }
         val cardId = json.optString("cardId", json.optString("card", "index")).ifBlank { "index" }
         val oldCardWin = json.optString("oldCardWin", json.optString("cardWin", ""))
         val stateBlob = json.optString("dataBlob", json.optString("stateBlob", "")).takeIf { it.isNotBlank() && it != "0" && it != "0x0" }
         val hostname = XIntentPreferences.getHostname(context)
-        val serverUrl = XIntentPreferences.getServerUrl(context)
+        val resolvedBridge = originBridge ?: XIntentPreferences.getPrimaryBridge(context)
+        val serverUrl = resolvedBridge.normalizedUrl
 
         val sessionPayload = JSONObject().apply {
             put("appId", cardApp)
@@ -224,7 +239,7 @@ object XIntentDispatcher {
             if (txId != 0) put("txId", txId)
         }
         webSocket.send(responseJson.toString())
-        XIntentLogManager.addLog("[$intentName 📥] Accepted card $cardApp/$cardId -> newCardWin=$newCardWin on $hostname")
+        XIntentLogManager.addLog("[$intentName 📥] Accepted card $cardApp/$cardId -> newCardWin=$newCardWin on $hostname (bridge=${resolvedBridge.name})")
 
         if (intentName == "sys.LiveMigrate") {
             try {
@@ -234,13 +249,15 @@ object XIntentDispatcher {
 
         val activeInstance = CardsActivity.instance
         if (activeInstance != null) {
-            activeInstance.openIncomingMigratedCard(cardApp, cardId, newCardWin, stateBlob)
+            activeInstance.openIncomingMigratedCard(cardApp, cardId, newCardWin, stateBlob, resolvedBridge)
         } else {
             try {
                 val launchIntent = android.content.Intent(context, CardsActivity::class.java).apply {
                     addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK or android.content.Intent.FLAG_ACTIVITY_SINGLE_TOP)
                     putExtra(CardsActivity.EXTRA_APP_NAME, cardApp)
                     putExtra(CardsActivity.EXTRA_CARD_NAME, cardId)
+                    putExtra(CardsActivity.EXTRA_BRIDGE_ID, resolvedBridge.id)
+                    putExtra(CardsActivity.EXTRA_BRIDGE_URL, resolvedBridge.normalizedUrl)
                     if (newCardWin.isNotBlank()) putExtra(CardsActivity.EXTRA_CARD_WIN, newCardWin)
                     if (!stateBlob.isNullOrBlank()) putExtra(CardsActivity.EXTRA_HYDRATE_BLOB, stateBlob)
                 }
@@ -295,8 +312,14 @@ object XIntentDispatcher {
         txId: Int,
         intentName: String,
         context: Context,
+        originBridge: BridgeConfig?,
     ) {
-        val request = IncomingTransferManager.enqueueIncomingTransfer(context.applicationContext, intentName, json)
+        val request = IncomingTransferManager.enqueueIncomingTransfer(
+            context.applicationContext,
+            intentName,
+            json,
+            serverUrl = originBridge?.normalizedUrl,
+        )
         val posted = IncomingTransferManager.showTransferNotification(context.applicationContext, request)
         val sizeStr = IncomingTransferManager.formatFileSize(request.effectiveSizeBytes)
         val details = buildString {
@@ -305,6 +328,7 @@ object XIntentDispatcher {
             append(request.effectiveMimeType)
             if (sizeStr.isNotBlank()) append(", $sizeStr")
             if (!request.dataBlobHex.isNullOrBlank()) append(", blob=${request.dataBlobHex}")
+            if (originBridge != null) append(", bridge=${originBridge.name}")
             append(")")
         }
         XIntentLogManager.addLog("[$intentName 📥] Data transfer request: $details -> notification ${if (posted) "posted" else "blocked"}")
@@ -338,8 +362,9 @@ object XIntentDispatcher {
         namespace: String = "ui",
         action: String = "TextProcess",
     ): XIntentClient.Result = withContext(Dispatchers.IO) {
-        val fullUrl = "${XIntentPreferences.getServerUrl(context)}/intent/$namespace/$action?app=$targetApp"
-        val logPrefix = "[$namespace.$action -> $targetApp]"
+        val targetBridge = BridgeRegistry.resolveTargetBridge(context, targetApp)
+        val fullUrl = "${targetBridge.normalizedUrl}/intent/$namespace/$action?app=$targetApp"
+        val logPrefix = "[$namespace.$action -> $targetApp@${targetBridge.name}]"
         XIntentLogManager.addLog("$logPrefix Processing text: \"$text\"")
 
         try {
@@ -365,16 +390,45 @@ object XIntentDispatcher {
         }
     }
 
-    suspend fun sendBridgePeerIntent(context: Context, peerHost: String): XIntentClient.Result {
-        val result = sendBridgeControlIntent(context, "Peer", peerHost, "Peering", "Peered")
+    suspend fun sendBridgePeerIntent(context: Context, bridge: BridgeConfig): XIntentClient.Result {
+        val peerLabel = bridge.name.ifBlank { bridge.normalizedUrl }
+        val result = sendBridgeControlIntent(context, "Peer", peerLabel, "Peering", "Peered", explicitBridge = bridge)
         if (result.success) {
             withContext(Dispatchers.Main) {
-                if (XIntentTransport.webSocketState == XIntentTransport.WebSocketState.CONNECTED) {
-                    XIntentTransport.activeWebSocket?.let { ws ->
-                        XIntentTransport.sendBridgeAdvertise(context.applicationContext, ws)
-                    }
+                val existingWs = XIntentTransport.getWebSocket(bridge.id)
+                if (XIntentTransport.getBridgeState(bridge.id) == XIntentTransport.WebSocketState.CONNECTED && existingWs != null) {
+                    XIntentTransport.sendBridgeAdvertise(context.applicationContext, existingWs, bridge.name)
                 } else {
-                    XIntentClient.connectWebSocket(context.applicationContext)
+                    XIntentClient.connectBridge(context.applicationContext, bridge)
+                }
+            }
+        }
+        return result
+    }
+
+    suspend fun sendBridgeUnpeerIntent(context: Context, bridge: BridgeConfig): XIntentClient.Result {
+        val peerLabel = bridge.name.ifBlank { bridge.normalizedUrl }
+        withContext(Dispatchers.Main) {
+            val state = XIntentTransport.getBridgeState(bridge.id)
+            if (state == XIntentTransport.WebSocketState.CONNECTED ||
+                state == XIntentTransport.WebSocketState.CONNECTING
+            ) {
+                XIntentTransport.disconnectBridge(context.applicationContext, bridge.id)
+            }
+        }
+        return sendBridgeControlIntent(context, "Unpeer", peerLabel, "Unpeering", "Unpeered", explicitBridge = bridge)
+    }
+
+    suspend fun sendBridgePeerIntent(context: Context, peerHost: String): XIntentClient.Result {
+        val targetBridge = BridgeRegistry.resolveTargetBridge(context, peerHost)
+        val result = sendBridgeControlIntent(context, "Peer", peerHost, "Peering", "Peered", explicitBridge = targetBridge)
+        if (result.success) {
+            withContext(Dispatchers.Main) {
+                val existingWs = XIntentTransport.getWebSocket(targetBridge.id)
+                if (XIntentTransport.getBridgeState(targetBridge.id) == XIntentTransport.WebSocketState.CONNECTED && existingWs != null) {
+                    XIntentTransport.sendBridgeAdvertise(context.applicationContext, existingWs, targetBridge.name)
+                } else {
+                    XIntentClient.connectBridge(context.applicationContext, targetBridge)
                 }
             }
         }
@@ -382,14 +436,16 @@ object XIntentDispatcher {
     }
 
     suspend fun sendBridgeUnpeerIntent(context: Context, peerHost: String): XIntentClient.Result {
+        val targetBridge = BridgeRegistry.resolveTargetBridge(context, peerHost)
         withContext(Dispatchers.Main) {
-            if (XIntentTransport.webSocketState == XIntentTransport.WebSocketState.CONNECTED ||
-                XIntentTransport.webSocketState == XIntentTransport.WebSocketState.CONNECTING
+            val state = XIntentTransport.getBridgeState(targetBridge.id)
+            if (state == XIntentTransport.WebSocketState.CONNECTED ||
+                state == XIntentTransport.WebSocketState.CONNECTING
             ) {
-                XIntentTransport.disconnectWebSocket(context.applicationContext)
+                XIntentTransport.disconnectBridge(context.applicationContext, targetBridge.id)
             }
         }
-        return sendBridgeControlIntent(context, "Unpeer", peerHost, "Unpeering", "Unpeered")
+        return sendBridgeControlIntent(context, "Unpeer", peerHost, "Unpeering", "Unpeered", explicitBridge = targetBridge)
     }
 
     private suspend fun sendBridgeControlIntent(
@@ -398,10 +454,12 @@ object XIntentDispatcher {
         peerHost: String,
         ingVerb: String,
         edVerb: String,
+        explicitBridge: BridgeConfig? = null,
     ): XIntentClient.Result = withContext(Dispatchers.IO) {
-        val fullUrl = "${XIntentPreferences.getServerUrl(context)}/intent/bridge/$action"
+        val targetBridge = explicitBridge ?: BridgeRegistry.resolveTargetBridge(context, peerHost)
+        val fullUrl = "${targetBridge.normalizedUrl}/intent/bridge/$action"
         val logPrefix = "[bridge.$action]"
-        XIntentLogManager.addLog("$logPrefix $ingVerb with host $peerHost...")
+        XIntentLogManager.addLog("$logPrefix $ingVerb with host $peerHost via ${targetBridge.name}...")
 
         try {
             val payload = JSONObject().apply {
@@ -450,17 +508,23 @@ object XIntentDispatcher {
         onUploadProgress: ((Long, Long) -> Unit)? = null,
         onTranscodeProgress: ((Float) -> Unit)? = null,
     ): XIntentClient.Result = withContext(Dispatchers.IO) {
-        val fullUrl = "${XIntentPreferences.getServerUrl(context)}/intent/media/Transcode?app=$targetApp"
-        val logPrefix = "[media.Transcode -> $targetApp]"
+        val targetBridge = BridgeRegistry.resolveTargetBridge(context, targetApp)
+        val fullUrl = "${targetBridge.normalizedUrl}/intent/media/Transcode?app=$targetApp"
+        val logPrefix = "[media.Transcode -> $targetApp@${targetBridge.name}]"
         XIntentLogManager.addLog("$logPrefix Transcoding $name ($type) for target accept: $targetAccept (preferMinimal=$preferMinimal)")
 
         try {
             val uploadedBlobId = when {
-                inputStream != null -> XIntentBlobClient.uploadXBlob(context, name, type, inputStream, size, onUploadProgress)
+                inputStream != null -> XIntentBlobClient.uploadXBlob(
+                    context, name, type, inputStream, size, onUploadProgress, baseUrl = targetBridge.normalizedUrl
+                )
                 else -> {
                     val bytesToUpload = decodeBase64Safely(dataType, data)
                     if (bytesToUpload != null && bytesToUpload.isNotEmpty()) {
-                        XIntentBlobClient.uploadXBlob(context, name, type, bytesToUpload.inputStream(), bytesToUpload.size.toLong(), onUploadProgress)
+                        XIntentBlobClient.uploadXBlob(
+                            context, name, type, bytesToUpload.inputStream(), bytesToUpload.size.toLong(),
+                            onUploadProgress, baseUrl = targetBridge.normalizedUrl
+                        )
                     } else null
                 }
             }
@@ -530,24 +594,39 @@ object XIntentDispatcher {
     }
 
     suspend fun sendFindDevicesIntent(context: Context): XIntentClient.Result = withContext(Dispatchers.IO) {
-        val fullUrl = "${XIntentPreferences.getServerUrl(context)}/intent/media/FindDevices"
+        val bridges = XIntentPreferences.getActiveBridges(context).ifEmpty {
+            listOf(XIntentPreferences.getPrimaryBridge(context))
+        }
         val logPrefix = "[media.FindDevices]"
-        XIntentLogManager.addLog("$logPrefix Scanning for media.Play devices...")
-        try {
-            val payload = JSONObject().apply {
-                put("intent", "media.FindDevices")
+        XIntentLogManager.addLog("$logPrefix Scanning for media.Play devices across ${bridges.size} bridge(s)...")
+        var lastBody = ""
+        var anySuccess = false
+        var lastError = "Network error"
+        for (bridge in bridges) {
+            val fullUrl = "${bridge.normalizedUrl}/intent/media/FindDevices"
+            try {
+                val payload = JSONObject().apply {
+                    put("intent", "media.FindDevices")
+                }
+                val res = executeJsonPost(fullUrl, payload, 5000, 8000)
+                if (res.isSuccess) {
+                    anySuccess = true
+                    lastBody = res.text
+                    XIntentLogManager.addLog("$logPrefix SUCCESS on ${bridge.name}")
+                } else {
+                    lastError = "HTTP ${res.code}"
+                    XIntentLogManager.addLog("$logPrefix FAILED on ${bridge.name} (${res.code})")
+                }
+            } catch (e: Exception) {
+                Log.e(TAG, "Error sending media.FindDevices to $fullUrl", e)
+                lastError = e.message ?: "Network error"
+                XIntentLogManager.addLog("$logPrefix ERROR on ${bridge.name}: ${e.message}")
             }
-            val res = executeJsonPost(fullUrl, payload, 5000, 8000)
-            if (res.isSuccess) {
-                XIntentLogManager.addLog("$logPrefix SUCCESS -> Discovery scan complete")
-                return@withContext XIntentClient.Result(success = true, responseBody = res.text)
-            }
-            XIntentLogManager.addLog("$logPrefix FAILED (${res.code})")
-            XIntentClient.Result(success = false, errorMessage = "HTTP ${res.code}")
-        } catch (e: Exception) {
-            Log.e(TAG, "Error sending media.FindDevices to $fullUrl", e)
-            XIntentLogManager.addLog("$logPrefix ERROR: ${e.message}")
-            XIntentClient.Result(success = false, errorMessage = e.message ?: "Network error")
+        }
+        if (anySuccess) {
+            XIntentClient.Result(success = true, responseBody = lastBody)
+        } else {
+            XIntentClient.Result(success = false, errorMessage = lastError)
         }
     }
 
@@ -565,13 +644,16 @@ object XIntentDispatcher {
         inputStream: InputStream? = null,
         onUploadProgress: ((Long, Long) -> Unit)? = null,
     ): XIntentClient.Result = withContext(Dispatchers.IO) {
-        val fullUrl = "${XIntentPreferences.getServerUrl(context)}/intent/media/Play?app=$targetApp"
-        val logPrefix = "[media.Play -> $targetApp]"
+        val targetBridge = BridgeRegistry.resolveTargetBridge(context, targetApp, XIntentPreferences.getAudioRoutingMode(context))
+        val fullUrl = "${targetBridge.normalizedUrl}/intent/media/Play?app=$targetApp"
+        val logPrefix = "[media.Play -> $targetApp@${targetBridge.name}]"
         XIntentLogManager.addLog("$logPrefix Playing media: $title ($type, dataBlob=${dataBlob ?: "none"})")
 
         try {
             val resolvedBlobId = dataBlob ?: if (inputStream != null) {
-                XIntentBlobClient.uploadXBlob(context, name, type, inputStream, size, onUploadProgress)
+                XIntentBlobClient.uploadXBlob(
+                    context, name, type, inputStream, size, onUploadProgress, baseUrl = targetBridge.normalizedUrl
+                )
             } else null
 
             val payload = JSONObject().apply {
@@ -610,8 +692,9 @@ object XIntentDispatcher {
         speed: Number = 1.0,
         targetApp: String = "cool-tts",
     ): XIntentClient.Result = withContext(Dispatchers.IO) {
-        val fullUrl = "${XIntentPreferences.getServerUrl(context)}/intent/ui/TextToSpeech?app=$targetApp"
-        val logPrefix = "[ui.TextToSpeech -> $targetApp]"
+        val targetBridge = BridgeRegistry.resolveTargetBridge(context, targetApp, XIntentPreferences.getTtsRoutingMode(context))
+        val fullUrl = "${targetBridge.normalizedUrl}/intent/ui/TextToSpeech?app=$targetApp"
+        val logPrefix = "[ui.TextToSpeech -> $targetApp@${targetBridge.name}]"
         XIntentLogManager.addLog("$logPrefix Speaking text: \"$text\"")
 
         try {
@@ -643,6 +726,7 @@ object XIntentDispatcher {
 
     private suspend fun resolveSendToBlobId(
         context: Context,
+        baseUrl: String,
         name: String,
         type: String,
         size: Long,
@@ -653,11 +737,13 @@ object XIntentDispatcher {
         onProgress: ((Long, Long) -> Unit)?,
     ): String? {
         if (inputStream != null) {
-            return XIntentBlobClient.uploadXBlob(context, name, type, inputStream, size, onProgress)
+            return XIntentBlobClient.uploadXBlob(context, name, type, inputStream, size, onProgress, baseUrl = baseUrl)
         }
         val bytes = rawBytes ?: decodeBase64Safely(dataType, data) ?: return null
         if (bytes.isEmpty()) return null
-        return XIntentBlobClient.uploadXBlob(context, name, type, bytes.inputStream(), bytes.size.toLong(), onProgress)
+        return XIntentBlobClient.uploadXBlob(
+            context, name, type, bytes.inputStream(), bytes.size.toLong(), onProgress, baseUrl = baseUrl
+        )
     }
 
     suspend fun sendSendToIntent(
@@ -672,12 +758,15 @@ object XIntentDispatcher {
         inputStream: InputStream? = null,
         onProgress: ((Long, Long) -> Unit)? = null,
     ): XIntentClient.Result = withContext(Dispatchers.IO) {
-        val fullUrl = "${XIntentPreferences.getServerUrl(context)}/intent/fs/SendTo?app=$targetApp"
-        val logPrefix = "[fs.SendTo -> $targetApp]"
+        val targetBridge = BridgeRegistry.resolveTargetBridge(context, targetApp, XIntentPreferences.getFsRoutingMode(context))
+        val fullUrl = "${targetBridge.normalizedUrl}/intent/fs/SendTo?app=$targetApp"
+        val logPrefix = "[fs.SendTo -> $targetApp@${targetBridge.name}]"
         XIntentLogManager.addLog("$logPrefix Sending file: $name ($type, $size bytes)")
 
         try {
-            val uploadedBlobId = resolveSendToBlobId(context, name, type, size, dataType, data, rawBytes, inputStream, onProgress)
+            val uploadedBlobId = resolveSendToBlobId(
+                context, targetBridge.normalizedUrl, name, type, size, dataType, data, rawBytes, inputStream, onProgress
+            )
             val payload = JSONObject().apply {
                 put("intent", "fs.SendTo")
                 put("app", targetApp)
@@ -708,8 +797,9 @@ object XIntentDispatcher {
         holdOpenForWrite: Boolean = false,
         targetApp: String = "cool-clips",
     ): XIntentClient.Result = withContext(Dispatchers.IO) {
-        val fullUrl = "${XIntentPreferences.getServerUrl(context)}/intent/fs/PickFile?app=$targetApp"
-        val logPrefix = "[fs.PickFile -> $targetApp]"
+        val targetBridge = BridgeRegistry.resolveTargetBridge(context, targetApp, XIntentPreferences.getFsRoutingMode(context))
+        val fullUrl = "${targetBridge.normalizedUrl}/intent/fs/PickFile?app=$targetApp"
+        val logPrefix = "[fs.PickFile -> $targetApp@${targetBridge.name}]"
         XIntentLogManager.addLog("$logPrefix Requesting file pick from $targetApp...")
 
         try {
@@ -733,6 +823,62 @@ object XIntentDispatcher {
         }
     }
 
+    suspend fun dispatchCrossBridgeIntent(
+        context: Context,
+        intentName: String,
+        payloadJson: String,
+        originBridge: BridgeConfig,
+    ): XIntentClient.Result = withContext(Dispatchers.IO) {
+        val rawPayload = try {
+            JSONObject(payloadJson)
+        } catch (_: Exception) {
+            JSONObject()
+        }
+        val targetApp = rawPayload.optString("app", "")
+        val targetBridge = BridgeRegistry.resolveTargetBridge(
+            context = context,
+            targetApp = targetApp,
+            fallbackBridge = originBridge,
+        )
+        val nattedPayload = XBlobNatManager.natIntentPayloadBlobs(rawPayload, originBridge, targetBridge)
+        val attachedBlob = nattedPayload.optString("dataBlob", "")
+            .ifBlank { nattedPayload.optString("blobId", "") }
+            .takeIf { it.isNotBlank() }
+
+        val parts = intentName.split('.', limit = 2)
+        val namespace = parts.getOrElse(0) { "ui" }.ifBlank { "ui" }
+        val action = parts.getOrElse(1) { intentName }.ifBlank { intentName }
+        val encodedApp = java.net.URLEncoder.encode(targetApp.ifBlank { "localhost" }, "UTF-8")
+        val fullUrl = "${targetBridge.normalizedUrl}/intent/$namespace/$action?app=$encodedApp"
+        val logPrefix = "[CrossBridge $intentName ${originBridge.name}->${targetBridge.name}]"
+        XIntentLogManager.addLog("$logPrefix Forwarding to $fullUrl (blob=${attachedBlob ?: "none"})")
+
+        try {
+            val res = executeJsonPost(
+                fullUrl = fullUrl,
+                payload = nattedPayload,
+                connectTimeoutMs = 15000,
+                readTimeoutMs = 30000,
+                attachedBlobId = attachedBlob,
+                extraHeaders = mapOf(
+                    "X-Forwarded-By" to "flammenwerfer-web-card",
+                    "X-Origin-Host" to originBridge.name,
+                ),
+            )
+            if (res.isSuccess) {
+                XIntentLogManager.addLog("$logPrefix SUCCESS (${res.code})")
+                XIntentClient.Result(success = true, statusCode = res.code, responseBody = res.text, rawBytes = res.rawBytes)
+            } else {
+                XIntentLogManager.addLog("$logPrefix FAILED (${res.code})")
+                XIntentClient.Result(success = false, statusCode = res.code, errorMessage = "HTTP ${res.code}", responseBody = res.text)
+            }
+        } catch (e: Exception) {
+            Log.e(TAG, "Error forwarding cross-bridge intent $intentName to $fullUrl", e)
+            XIntentLogManager.addLog("$logPrefix ERROR: ${e.message}")
+            XIntentClient.Result(success = false, statusCode = 500, errorMessage = e.message ?: "Network error")
+        }
+    }
+
     suspend fun sendXBlobBroadcast(
         context: Context,
         blobId: Long = 0L,
@@ -744,8 +890,11 @@ object XIntentDispatcher {
         blobIdHex: String = if (blobId > 0) XIntentProtocolParser.formatBlobIdHex(blobId) else "",
         hostName: String = XIntentPreferences.getHostname(context),
         version: Int = 1,
+        targetBridgeUrl: String? = null,
     ): Boolean = withContext(Dispatchers.IO) {
-        val fullUrl = "${XIntentPreferences.getServerUrl(context)}/intent/sys/BroadcastXBlob"
+        val baseUrl = targetBridgeUrl?.trim()?.removeSuffix("/")?.takeIf { it.isNotBlank() }
+            ?: XIntentPreferences.getServerUrl(context)
+        val fullUrl = "$baseUrl/intent/sys/BroadcastXBlob"
         val logPrefix = "[XBlob Broadcast]"
         XIntentLogManager.addLog("$logPrefix Broadcasting version $version of $blobIdHex on host $hostName...")
 

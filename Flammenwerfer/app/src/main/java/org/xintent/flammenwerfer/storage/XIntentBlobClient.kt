@@ -4,7 +4,12 @@ import android.content.Context
 import android.util.Log
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import okhttp3.MediaType.Companion.toMediaTypeOrNull
 import okhttp3.Request
+import okhttp3.RequestBody
+import okhttp3.RequestBody.Companion.toRequestBody
+import okio.BufferedSink
+import org.json.JSONObject
 import org.xintent.flammenwerfer.config.XIntentPreferences
 import org.xintent.flammenwerfer.core.XIntentLogManager
 import org.xintent.flammenwerfer.net.XIntentTransport
@@ -83,12 +88,31 @@ object XIntentBlobClient {
         inputStream: InputStream,
         size: Long,
         onProgress: ((bytesWritten: Long, totalBytes: Long) -> Unit)? = null,
+        baseUrl: String? = null,
+        extraHeaders: Map<String, String> = emptyMap(),
+    ): String? = uploadXBlobToUrl(
+        baseUrl = baseUrl?.trim()?.removeSuffix("/")?.takeIf { it.isNotBlank() } ?: XIntentPreferences.getServerUrl(context),
+        name = name,
+        type = type,
+        inputStream = inputStream,
+        size = size,
+        onProgress = onProgress,
+        extraHeaders = extraHeaders,
+    )
+
+    suspend fun uploadXBlobToUrl(
+        baseUrl: String,
+        name: String,
+        type: String,
+        inputStream: InputStream,
+        size: Long,
+        onProgress: ((bytesWritten: Long, totalBytes: Long) -> Unit)? = null,
+        extraHeaders: Map<String, String> = emptyMap(),
     ): String? = withContext(Dispatchers.IO) {
-        val baseUrl = XIntentPreferences.getServerUrl(context)
-        val fullUrl = "$baseUrl/xblob"
+        val fullUrl = "${baseUrl.trimEnd('/')}/xblob"
 
         val logPrefix = "[XBlob Upload]"
-        XIntentLogManager.addLog("$logPrefix Uploading stream $name ($type, $size bytes)...")
+        XIntentLogManager.addLog("$logPrefix Uploading stream $name ($type, $size bytes) to $baseUrl...")
 
         try {
             val url = URL(fullUrl)
@@ -104,6 +128,9 @@ object XIntentBlobClient {
                 }
                 setRequestProperty("Content-Disposition", "attachment; filename=\"$name\"")
                 setRequestProperty("X-Forwarded-By", "flammenwerfer")
+                for ((k, v) in extraHeaders) {
+                    setRequestProperty(k, v)
+                }
             }
 
             connection.outputStream.use { os ->
@@ -153,7 +180,165 @@ object XIntentBlobClient {
         name: String,
         type: String,
         rawBytes: ByteArray,
-    ): String? = uploadXBlob(context, name, type, rawBytes.inputStream(), rawBytes.size.toLong())
+        baseUrl: String? = null,
+        extraHeaders: Map<String, String> = emptyMap(),
+    ): String? = uploadXBlob(
+        context = context,
+        name = name,
+        type = type,
+        inputStream = rawBytes.inputStream(),
+        size = rawBytes.size.toLong(),
+        baseUrl = baseUrl,
+        extraHeaders = extraHeaders,
+    )
+
+    data class DirectPullResult(
+        val blobIdHex: String?,
+        val statusCode: Int,
+        val fallbackRecommended: Boolean,
+    )
+
+    suspend fun requestDirectPull(
+        targetBaseUrl: String,
+        sourceHost: String,
+        sourceBridgeUrl: String,
+        sourceBlobIdHex: String,
+        name: String? = null,
+        type: String? = null,
+        size: Long? = null,
+        token: String? = null,
+    ): DirectPullResult = withContext(Dispatchers.IO) {
+        val fullUrl = "${targetBaseUrl.trimEnd('/')}/xblob/pull"
+        try {
+            val payload = JSONObject().apply {
+                put("sourceHost", sourceHost)
+                put("sourceBridgeUrl", sourceBridgeUrl.trimEnd('/'))
+                put("sourceBlobId", sourceBlobIdHex)
+                if (!name.isNullOrBlank()) put("name", name)
+                if (!type.isNullOrBlank()) put("type", type)
+                if (size != null && size >= 0L) put("size", size)
+                if (!token.isNullOrBlank()) put("token", token)
+            }
+            val body = payload.toString().toRequestBody("application/json; charset=utf-8".toMediaTypeOrNull())
+            val request = Request.Builder()
+                .url(fullUrl)
+                .post(body)
+                .header("X-Forwarded-By", "flammenwerfer")
+                .build()
+
+            XIntentTransport.okHttpClient.newCall(request).execute().use { response ->
+                val code = response.code
+                val text = response.body?.string().orEmpty()
+                if (response.isSuccessful) {
+                    val jsonObjects = XIntentProtocolParser.extractJsonObjects(text)
+                    var blobIdHex = jsonObjects.firstOrNull()?.let { obj ->
+                        obj.optString("blobId", obj.optString("blob", ""))
+                    }.orEmpty()
+                    if (blobIdHex.isBlank()) {
+                        blobIdHex = response.header("X-Blob-Id").orEmpty()
+                    }
+                    if (blobIdHex.isNotBlank()) {
+                        XIntentLogManager.addLog("[XBlob Pull] Direct pull succeeded on $targetBaseUrl -> $blobIdHex")
+                        return@withContext DirectPullResult(blobIdHex, code, fallbackRecommended = false)
+                    }
+                }
+                val fallback = code == 404 || code == 405 || code == 501 || code == 502 || code == 503 || code == 504
+                DirectPullResult(null, code, fallbackRecommended = fallback)
+            }
+        } catch (e: Exception) {
+            Log.d(TAG, "Direct pull attempt to $fullUrl failed, will fallback: ${e.message}")
+            DirectPullResult(null, -1, fallbackRecommended = true)
+        }
+    }
+
+    suspend fun pipeXBlob(
+        sourceBaseUrl: String,
+        sourceBlobId: Long,
+        targetBaseUrl: String,
+        originHost: String,
+        fallbackName: String = "blob.bin",
+        fallbackMimeType: String = "application/octet-stream",
+    ): String? = withContext(Dispatchers.IO) {
+        if (sourceBlobId <= 0L) return@withContext null
+        val hexSourceId = XIntentProtocolParser.formatBlobIdHex(sourceBlobId)
+        val getUrl = "${sourceBaseUrl.trimEnd('/')}/xblob/$hexSourceId"
+        val putUrl = "${targetBaseUrl.trimEnd('/')}/xblob"
+        val logPrefix = "[XBlob NAT Pipe]"
+        XIntentLogManager.addLog("$logPrefix Streaming $originHost:$hexSourceId -> $targetBaseUrl...")
+
+        try {
+            val getReq = Request.Builder()
+                .url(getUrl)
+                .get()
+                .header("Accept", "*/*")
+                .header("X-Forwarded-By", "flammenwerfer")
+                .build()
+
+            XIntentTransport.okHttpClient.newCall(getReq).execute().use { getRes ->
+                if (!getRes.isSuccessful) {
+                    XIntentLogManager.addLog("$logPrefix GET FAILED (${getRes.code}) from $getUrl")
+                    return@withContext null
+                }
+                val body = getRes.body ?: return@withContext null
+                val contentType = normalizeMimeType(getRes.header("Content-Type"))
+                    .ifBlank { normalizeMimeType(fallbackMimeType) }
+                    .ifBlank { "application/octet-stream" }
+                val fileName = parseContentDispositionFileName(getRes.header("Content-Disposition"))
+                    ?.let { sanitizeFileName(it, fallbackName) }
+                    ?: sanitizeFileName(fallbackName, "blob.bin")
+                val contentLength = body.contentLength()
+                val mediaType = contentType.toMediaTypeOrNull()
+
+                val streamingBody = object : RequestBody() {
+                    override fun contentType() = mediaType
+                    override fun contentLength(): Long = contentLength
+                    override fun writeTo(sink: BufferedSink) {
+                        body.byteStream().use { input ->
+                            val buffer = ByteArray(65536)
+                            var read: Int
+                            while (input.read(buffer).also { read = it } != -1) {
+                                sink.write(buffer, 0, read)
+                            }
+                        }
+                    }
+                }
+
+                val putReq = Request.Builder()
+                    .url(putUrl)
+                    .put(streamingBody)
+                    .header("Content-Type", contentType)
+                    .header("Content-Disposition", "attachment; filename=\"$fileName\"")
+                    .header("X-Forwarded-By", "flammenwerfer")
+                    .header("X-Origin-Host", originHost)
+                    .header("X-Origin-Blob-Id", hexSourceId)
+                    .header("X-Origin-Bridge-Url", sourceBaseUrl.trimEnd('/'))
+                    .build()
+
+                XIntentTransport.okHttpClient.newCall(putReq).execute().use { putRes ->
+                    val putText = putRes.body?.string().orEmpty()
+                    if (putRes.isSuccessful) {
+                        val jsonObjects = XIntentProtocolParser.extractJsonObjects(putText)
+                        var farBlobHex = jsonObjects.firstOrNull()?.let { obj ->
+                            obj.optString("blobId", obj.optString("blob", ""))
+                        }.orEmpty()
+                        if (farBlobHex.isBlank()) {
+                            farBlobHex = putRes.header("X-Blob-Id").orEmpty()
+                        }
+                        if (farBlobHex.isNotBlank()) {
+                            XIntentLogManager.addLog("$logPrefix SUCCESS $originHost:$hexSourceId -> $targetBaseUrl:$farBlobHex")
+                            return@withContext farBlobHex
+                        }
+                    }
+                    XIntentLogManager.addLog("$logPrefix PUT FAILED (${putRes.code}) to $putUrl")
+                    null
+                }
+            }
+        } catch (e: Exception) {
+            Log.e(TAG, "Error piping XBlob $hexSourceId from $sourceBaseUrl to $targetBaseUrl", e)
+            XIntentLogManager.addLog("$logPrefix ERROR: ${e.message}")
+            null
+        }
+    }
 
     suspend fun downloadXBlob(
         baseUrl: String,

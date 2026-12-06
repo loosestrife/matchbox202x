@@ -1,6 +1,7 @@
 package org.xintent.flammenwerfer
 
 import android.content.Context
+import org.xintent.flammenwerfer.config.BridgeConfig
 import org.xintent.flammenwerfer.config.XIntentPreferences
 import org.xintent.flammenwerfer.core.XIntentLogManager
 import org.xintent.flammenwerfer.net.XIntentTransport
@@ -52,6 +53,9 @@ name = "user-phone:flammenwerfer"
         val description: String = "",
         val mainCard: String = "index",
         val cards: List<String> = listOf("index"),
+        val bridgeId: String = "",
+        val bridgeName: String = "",
+        val bridgeUrl: String = "",
     )
 
     data class SendToTarget(
@@ -60,6 +64,9 @@ name = "user-phone:flammenwerfer"
         val description: String,
         val accept: String = "*/*",
         val supportsMediaPlay: Boolean = false,
+        val bridgeId: String = "",
+        val bridgeName: String = "",
+        val bridgeUrl: String = "",
     )
 
     data class MediaPlayTarget(
@@ -67,6 +74,9 @@ name = "user-phone:flammenwerfer"
         val name: String,
         val description: String,
         val accept: String,
+        val bridgeId: String = "",
+        val bridgeName: String = "",
+        val bridgeUrl: String = "",
     )
 
     data class Result(
@@ -80,12 +90,25 @@ name = "user-phone:flammenwerfer"
     )
 
     fun startUdpWakeListener(context: Context) =
-        XIntentTransport.startUdpWakeListener(context) { connectWebSocket(it) }
+        XIntentTransport.startUdpWakeListener(context) { connectAllBridges(it) }
 
-    fun connectWebSocket(context: Context) =
-        XIntentTransport.connectWebSocket(context) { ws, bytes, ctx ->
-            XIntentDispatcher.handleWebSocketRawBytes(ws, bytes, ctx)
+    fun connectBridge(context: Context, bridge: BridgeConfig) =
+        XIntentTransport.connectBridge(context, bridge) { originBridge, ws, bytes, ctx ->
+            XIntentDispatcher.handleWebSocketRawBytes(ws, bytes, ctx, originBridge)
         }
+
+    fun disconnectBridge(context: Context, bridgeId: String) =
+        XIntentTransport.disconnectBridge(context, bridgeId)
+
+    fun connectAllBridges(context: Context) =
+        XIntentTransport.connectAllBridges(context) { originBridge, ws, bytes, ctx ->
+            XIntentDispatcher.handleWebSocketRawBytes(ws, bytes, ctx, originBridge)
+        }
+
+    fun disconnectAllBridges(context: Context? = null) =
+        XIntentTransport.disconnectAllBridges(context)
+
+    fun connectWebSocket(context: Context) = connectAllBridges(context)
 
     fun getUdpPort(context: Context): Int = XIntentPreferences.getUdpPort(context)
 

@@ -254,6 +254,27 @@ Intent routers advertise this and bridges propagate it.
 5) When the local x busmaster finishes and gets its responses from all the sys.XBlobTransferred and sys.ChannelRedirect, it sends sys.LiveMigrateCommitResponse to the local xhtml runtime and sys.LiveMigrateComplete to the remote xhtml runtime, so the remote xhtml runtime can know to resume the card 
 6) (optional) sys.TraceRoute to find and sys.AdjustChannel to remove hairpins in the channel route
 
+# XBlob Bridge-to-Bridge Transfer Protocols
+These protocols exist purely between bridges (e.g. Flammenwerfer ↔ `cool-http-bridge`, or `user-laptop:cool-http-bridge` ↔ `user-desktop:cool-http-bridge`), outside the core X11 / `xbus-daemon` bus protocol.  The far `xbus-daemon` and far `cool-blob-host` do not need to know about the near bus.
+
+## Bridge NAT & Virtual Blob IDs
+* A bridge connected to multiple buses (such as Flammenwerfer connected to both `user-desktop` and `user-laptop`) keeps a local NAT table mapping opaque 32-bit virtual blob IDs (`0x124`, `0x125`) to `{ originBridge, originBridgeUrl, originBlobId, replicas: { [farBridge]: farBlobId } }`.
+* Cards and X11 messages continue to carry plain 32-bit blob IDs in blob fields only; host-qualified IDs never leak into cards or XBLOB V0 frames.
+
+## Linking a Blob onto a Far Bus
+1. When an intent crosses from a near bus to a far bus with a blob in a blob field, the near bridge queries the near `xbus-daemon` (and/or near `cool-blob-host`) for whatever metadata and host hints it has for the blob (`type`, `name`, `size`, `xblobType`, origin host / bridge URL) and holds a link on the near bus.
+2. The near bridge passes that descriptor (and bytes, if pushing) to the far bridge.
+3. The far bridge links/creates the blob on the far `xbus-daemon` (`XBlobCreate` + `XBlobAnnounceHost`), acting as a host for it on the far bus, records the `nearBlobId <-> farBlobId` NAT mapping, and returns the far-local blob ID.
+4. The near bridge rewrites the intent's blob field to the far-local blob ID and dispatches the intent on the far bus.
+
+## Data-Plane Transfer Modes
+* **Push / hairpin (baseline):** The near bridge streams `GET <originBridgeUrl>/xblob/<originBlobId>` -> `PUT <farBridgeUrl>/xblob`, attaching optional provenance headers (`X-Origin-Host`, `X-Origin-Blob-Id`, `X-Origin-Bridge-Url`). Works whenever the near bridge can reach both buses, even if the two buses have no direct route or peering.
+* **Direct pull (retrofit fast path):** Before hairpinning, the near bridge sends a pull descriptor to the far bridge (`POST <farBridgeUrl>/xblob/pull` with `{ sourceHost, sourceBridgeUrl, sourceBlobId, type, name, size, token? }`).  If the far bridge (or far `cool-blob-host`) can reach `sourceBridgeUrl` / `sourceHost` directly, it pulls directly (either eagerly into `XBlobCreate` or lazily via a remote-backed `cool-blob-host` handle) and returns the far-local blob ID.  If the far bridge returns `501` or `502` (unsupported or unreachable), the near bridge transparently falls back to streaming push.
+
+## Refcounting & Cleanup
+* **Eager copy (e.g. one-shot `fs.SendTo`, `ui.Copy`):** Once the far bridge has materialized the copy on the far bus, each bus owns and unlinks its own blob independently.
+* **Lazy / remote-backed link:** The near bridge retains its link on the near bus for as long as the far bridge is hosting the linked blob; when `XBlobDestructor` fires on the far bus, the far bridge drops its NAT entry and notifies the near bridge to `XBlobUnlink` on the near bus.
+
 # Rationale
 ## Why XINTENT V0 is based on XBLOB V0
 * The immediate thing to use is properties: the client sets a property on its window, then sends an XClientMessage with that property atom.  Now the client has to not exit until the intent router replies to its XClientMessage.

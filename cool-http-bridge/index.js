@@ -86,6 +86,7 @@ function registerRoutes(app, logger, intentRoutes, xblobRoutes, { X, root }) {
   app.post('/xblob/XBlobSoftLink', xblobRoutes.routeXBlobSoftLink);
   app.post('/xblob/XBlobSoftUnlink', xblobRoutes.routeXBlobSoftUnlink);
   app.post('/xblob/XBlobBroadcast', xblobRoutes.routeXBlobBroadcast);
+  app.post('/xblob/pull', xblobRoutes.routeXBlobPull);
   app.post('/blobs/:blobId/broadcast', xblobRoutes.routeXBlobBroadcast);
   app.post('/xblob/:blobId/broadcast', xblobRoutes.routeXBlobBroadcast);
   app.put(['/xblob/:blobId', '/blobs/:blobId'], xblobRoutes.routeXBlobCreate);

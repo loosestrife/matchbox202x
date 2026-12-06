@@ -48,18 +48,28 @@
     'fs.SaveAs': { modeFn: 'getFsMode', localMode: 'doLocalFsCapture', remoteMode: 'doRemoteFsCapture', icon: '📁', nativeFn: 'handleLocalSendTo', target: 'Android file saver', fsFallback: true }
   };
 
+  function extractRemoteTargetFromMode(mode) {
+    if (typeof mode === 'string' && mode.indexOf('remote:') === 0) {
+      var target = mode.slice('remote:'.length).trim();
+      if (target) return target;
+    }
+    return null;
+  }
+
   function resolveIntentRouting(intentName, payload, targetApp) {
     var payloadStr = JSON.stringify(payload || {});
     var defaultRemote = window.xintent.getDefaultRemoteDevice();
 
     if (intentName === 'fs.PickFile') {
       var fsMode = window.xintent.getFsMode();
-      var useLocalPick = fsMode === 'doLocalFsCapture' || targetApp === 'flammenwerfer-phone' || (window.XIntentNative && fsMode !== 'doRemoteFsCapture');
+      var fsRemoteTarget = extractRemoteTargetFromMode(fsMode);
+      var isRemoteFs = fsMode === 'doRemoteFsCapture' || Boolean(fsRemoteTarget);
+      var useLocalPick = fsMode === 'doLocalFsCapture' || targetApp === 'flammenwerfer-phone' || (window.XIntentNative && !isRemoteFs);
       if (useLocalPick) {
         logNative('[XIntent Local 📁] Handling fs.PickFile locally via Android document picker');
         return { handled: true, response: jsonResponse(callNative('handleLocalPickFile', payloadStr)) };
       }
-      return { handled: false, targetApp: targetApp || (payload && payload.app) || defaultRemote };
+      return { handled: false, targetApp: targetApp || (payload && payload.app) || fsRemoteTarget || defaultRemote };
     }
 
     var spec = LOCAL_INTENT_SPECS[intentName];
@@ -71,9 +81,12 @@
       var rawRes = spec.noArg ? callNative(spec.nativeFn) : callNative(spec.nativeFn, payloadStr);
       return { handled: true, response: jsonResponse(rawRes) };
     }
+    var explicitRemoteTarget = extractRemoteTargetFromMode(currentMode);
+    var isRemoteMode = currentMode === spec.remoteMode || Boolean(explicitRemoteTarget);
+    var effectiveRemote = explicitRemoteTarget || defaultRemote;
     var resolvedTarget = spec.fsFallback
-      ? (targetApp || (payload && payload.app) || defaultRemote)
-      : (currentMode === spec.remoteMode ? defaultRemote : targetApp);
+      ? (targetApp || (payload && payload.app) || effectiveRemote)
+      : (isRemoteMode ? effectiveRemote : targetApp);
     return { handled: false, targetApp: resolvedTarget };
   }
 
@@ -280,6 +293,16 @@
       if (routed.handled) return routed.response;
 
       var req = buildIntentRequest(intentName, payload, routed.targetApp);
+      var nativeObj = window.XIntentNative;
+      if (nativeObj &&
+          typeof nativeObj.shouldRouteCrossBridge === 'function' &&
+          typeof nativeObj.dispatchCrossBridgeIntent === 'function' &&
+          nativeObj.shouldRouteCrossBridge(req.app)) {
+        logNative('[XIntent CrossBridge 🔀] Routing ' + intentName + ' to ' + req.app + ' via Flammenwerfer NAT');
+        var rawCross = nativeObj.dispatchCrossBridgeIntent(intentName, JSON.stringify(req.bodyData));
+        return attachResponseHelpers(jsonResponse(rawCross || '{}', 200), intentName);
+      }
+
       logNative('[XIntent HTTP ➡️] Sending ' + intentName + ' to ' + req.url + ' (targetApp: ' + req.app + ')');
 
       var response = await fetch(req.url, {

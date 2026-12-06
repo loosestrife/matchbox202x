@@ -17,6 +17,8 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import org.json.JSONObject
 import org.xintent.flammenwerfer.audio.LocalAudioPlayer
+import org.xintent.flammenwerfer.config.BridgeConfig
+import org.xintent.flammenwerfer.config.BridgeRegistry
 import org.xintent.flammenwerfer.config.XIntentPreferences
 import org.xintent.flammenwerfer.core.XIntentLogManager
 import org.xintent.flammenwerfer.ui.theme.FlammenwerferTheme
@@ -31,6 +33,8 @@ class CardsActivity : ComponentActivity() {
         const val EXTRA_CARD_NAME = "extra_card_name"
         const val EXTRA_CARD_WIN = "extra_card_win"
         const val EXTRA_HYDRATE_BLOB = "extra_hydrate_blob"
+        const val EXTRA_BRIDGE_ID = "extra_bridge_id"
+        const val EXTRA_BRIDGE_URL = "extra_bridge_url"
 
         fun loadXIntentJs(context: Context): String = CardsWebViewSupport.loadXIntentJs(context)
     }
@@ -43,6 +47,7 @@ class CardsActivity : ComponentActivity() {
 
     var cardWebView: WebView? = null
     var pendingCardUrl: String? = null
+    var originBridge: BridgeConfig? = null
 
     var isPinned by mutableStateOf(false)
         private set
@@ -88,6 +93,12 @@ class CardsActivity : ComponentActivity() {
         val cardName = intent.getStringExtra(EXTRA_CARD_NAME) ?: "index"
         val cardWin = intent.getStringExtra(EXTRA_CARD_WIN)
         val hydrateBlob = intent.getStringExtra(EXTRA_HYDRATE_BLOB)
+        val resolvedBridge = BridgeRegistry.resolveBridgeByIdOrUrl(
+            applicationContext,
+            intent.getStringExtra(EXTRA_BRIDGE_ID),
+            intent.getStringExtra(EXTRA_BRIDGE_URL),
+        )
+        originBridge = resolvedBridge
 
         setContent {
             FlammenwerferTheme {
@@ -97,6 +108,7 @@ class CardsActivity : ComponentActivity() {
                         cardName = cardName,
                         cardWin = cardWin,
                         hydrateBlob = hydrateBlob,
+                        bridgeBaseUrl = resolvedBridge.normalizedUrl,
                         onClose = { finish() },
                         modifier = Modifier.padding(innerPadding),
                     )
@@ -105,16 +117,24 @@ class CardsActivity : ComponentActivity() {
         }
     }
 
-    fun openIncomingMigratedCard(appName: String, cardName: String, cardWin: String?, hydrateBlob: String?) {
+    fun openIncomingMigratedCard(
+        appName: String,
+        cardName: String,
+        cardWin: String?,
+        hydrateBlob: String?,
+        bridge: BridgeConfig? = null,
+    ) {
+        val resolvedBridge = bridge ?: originBridge ?: XIntentPreferences.getPrimaryBridge(applicationContext)
+        originBridge = resolvedBridge
         val url = CardsWebViewSupport.buildCardUrl(
-            XIntentPreferences.getServerUrl(applicationContext),
+            resolvedBridge.normalizedUrl,
             appName,
             cardName,
             cardWin,
             hydrateBlob,
         )
         pendingCardUrl = url
-        XIntentLogManager.addLog("[CardsActivity 📥] Loading incoming migrated card $appName/$cardName (cardWin=$cardWin, hydrateBlob=$hydrateBlob)")
+        XIntentLogManager.addLog("[CardsActivity 📥] Loading incoming migrated card $appName/$cardName from ${resolvedBridge.name} (cardWin=$cardWin, hydrateBlob=$hydrateBlob)")
         runOnUiThread {
             cardWebView?.loadUrl(url)
         }

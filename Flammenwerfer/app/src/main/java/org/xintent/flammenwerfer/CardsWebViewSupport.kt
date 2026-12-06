@@ -240,12 +240,14 @@ fun CardScreen(
     modifier: Modifier = Modifier,
     cardWin: String? = null,
     hydrateBlob: String? = null,
+    bridgeBaseUrl: String? = null,
 ) {
     val context = LocalContext.current
     val activity = context as? CardsActivity
-    val cardUrl = remember(appName, cardName, cardWin, hydrateBlob) {
+    val effectiveBaseUrl = bridgeBaseUrl?.takeIf { it.isNotBlank() } ?: XIntentPreferences.getServerUrl(context)
+    val cardUrl = remember(appName, cardName, cardWin, hydrateBlob, effectiveBaseUrl) {
         CardsWebViewSupport.buildCardUrl(
-            XIntentPreferences.getServerUrl(context),
+            effectiveBaseUrl,
             appName,
             cardName,
             cardWin,

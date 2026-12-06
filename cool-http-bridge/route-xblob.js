@@ -193,6 +193,11 @@ module.exports = ({ X, clientWin }) => {
   const routeXBlobCreate = async (req, res) => {
     const senderWin = resolveSenderWin(req);
     const blobData = parseBlobCreatePayload(req);
+    const originHost = req.headers?.['x-origin-host'];
+    const originBlobId = req.headers?.['x-origin-blob-id'];
+    if (originHost || originBlobId) {
+      logger.info(`PUT/POST /xblob bridged from origin ${originHost || 'unknown'}:${originBlobId || 'unknown'}`);
+    }
     const rawBlob = req.params?.blobId;
     const targetBlob = rawBlob ? resolveLocalBlobId(senderWin, rawBlob) : null;
 
@@ -374,6 +379,18 @@ module.exports = ({ X, clientWin }) => {
     res.status(200).json({ status: 'ok', blobId: hexBlobId, blob: hexBlobId });
   };
 
+  const routeXBlobPull = async (req, res) => {
+    const { sourceHost, sourceBridgeUrl, sourceBlobId } = req.body || {};
+    logger.info(
+      `POST /xblob/pull requested for ${sourceHost || 'unknown'}:${sourceBlobId || 'unknown'} (${sourceBridgeUrl || 'no-url'}) -> returning 501 (push fallback)`
+    );
+    res.setHeader('Matchbox-Bridge', '1.0');
+    return res.status(501).json({
+      status: 'not_implemented',
+      message: 'Direct bridge-to-bridge pull not enabled on this bridge; fall back to streaming PUT /xblob.',
+    });
+  };
+
   return {
     routeXBlobCreate,
     routeXBlobRead,
@@ -384,5 +401,6 @@ module.exports = ({ X, clientWin }) => {
     routeXBlobSoftUnlink,
     routeXBlobAnnounceHost,
     routeXBlobBroadcast,
+    routeXBlobPull,
   };
 };

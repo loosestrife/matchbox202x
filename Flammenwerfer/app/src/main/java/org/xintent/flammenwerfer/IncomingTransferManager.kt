@@ -223,9 +223,15 @@ object IncomingTransferManager {
         )
     }
 
-    fun enqueueIncomingTransfer(context: Context, intentName: String, json: JSONObject): IncomingTransferRequest {
-        val serverUrl = XIntentPreferences.getServerUrl(context)
-        val request = parseIncomingTransferJson(intentName, json, serverUrl)
+    fun enqueueIncomingTransfer(
+        context: Context,
+        intentName: String,
+        json: JSONObject,
+        serverUrl: String? = null,
+    ): IncomingTransferRequest {
+        val resolvedUrl = serverUrl?.trim()?.removeSuffix("/")?.takeIf { it.isNotBlank() }
+            ?: XIntentPreferences.getServerUrl(context)
+        val request = parseIncomingTransferJson(intentName, json, resolvedUrl)
         pendingTransfers[request.transferId] = request
         return request
     }

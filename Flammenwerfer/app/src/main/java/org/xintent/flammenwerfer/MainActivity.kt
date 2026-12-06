@@ -16,10 +16,12 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
+import org.xintent.flammenwerfer.config.BridgeConfig
 import org.xintent.flammenwerfer.config.XIntentPreferences
 import org.xintent.flammenwerfer.core.XIntentLogManager
 import org.xintent.flammenwerfer.net.XIntentTransport
 import org.xintent.flammenwerfer.ui.theme.FlammenwerferTheme
+import java.util.UUID
 
 class MainActivity : ComponentActivity() {
     companion object {
@@ -84,14 +86,13 @@ fun MainScreen(modifier: Modifier = Modifier) {
     val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
 
-    var serverUrl by remember { mutableStateOf(XIntentPreferences.getServerUrl(context)) }
+    var connections by remember { mutableStateOf(XIntentPreferences.getBridges(context)) }
     var hostname by remember { mutableStateOf(XIntentPreferences.getHostname(context)) }
     var udpPort by remember { mutableIntStateOf(XIntentPreferences.getUdpPort(context)) }
     var action1App by remember { mutableStateOf(XIntentPreferences.getTargetApp(context, 1)) }
     var action2App by remember { mutableStateOf(XIntentPreferences.getTargetApp(context, 2)) }
     var action3App by remember { mutableStateOf(XIntentPreferences.getTargetApp(context, 3)) }
     var ttsTargetApp by remember { mutableStateOf(XIntentPreferences.getTtsTargetApp(context)) }
-    var defaultRemoteDevice by remember { mutableStateOf(XIntentPreferences.getDefaultRemoteDevice(context)) }
     var audioRoutingMode by remember { mutableStateOf(XIntentPreferences.getAudioRoutingMode(context)) }
     var ttsRoutingMode by remember { mutableStateOf(XIntentPreferences.getTtsRoutingMode(context)) }
     var clipboardRoutingMode by remember { mutableStateOf(XIntentPreferences.getClipboardRoutingMode(context)) }
@@ -108,14 +109,17 @@ fun MainScreen(modifier: Modifier = Modifier) {
     var logText by remember { mutableStateOf(XIntentLogManager.getLogHistory()) }
     var isSending by remember { mutableStateOf(false) }
     var webSocketState by remember { mutableStateOf(XIntentTransport.webSocketState) }
+    var bridgeStates by remember { mutableStateOf(XIntentTransport.getBridgeStatesSnapshot()) }
     var udpState by remember { mutableStateOf(XIntentTransport.udpState) }
 
     DisposableEffect(Unit) {
         val logListener = { logText = XIntentLogManager.getLogHistory() }
         val wsListener = { state: XIntentTransport.WebSocketState -> webSocketState = state }
+        val bridgeStatesListener = { states: Map<String, XIntentTransport.WebSocketState> -> bridgeStates = states }
         val udpListener = { state: XIntentTransport.UdpState -> udpState = state }
         XIntentLogManager.addLogListener(logListener)
         XIntentTransport.addWebSocketStateListener(wsListener)
+        XIntentTransport.addBridgeStatesListener(bridgeStatesListener)
         XIntentTransport.addUdpStateListener(udpListener)
         if (XIntentTransport.udpState == XIntentTransport.UdpState.DISCONNECTED) {
             XIntentClient.startUdpWakeListener(context)
@@ -123,6 +127,7 @@ fun MainScreen(modifier: Modifier = Modifier) {
         onDispose {
             XIntentLogManager.removeLogListener(logListener)
             XIntentTransport.removeWebSocketStateListener(wsListener)
+            XIntentTransport.removeBridgeStatesListener(bridgeStatesListener)
             XIntentTransport.removeUdpStateListener(udpListener)
         }
     }
@@ -169,9 +174,79 @@ fun MainScreen(modifier: Modifier = Modifier) {
             onTestTextChange = { testText = it },
         )
 
+        ConnectionsConfigSection(
+            connections = connections,
+            bridgeStates = bridgeStates,
+            isSending = isSending,
+            onUpdateConnection = { index, updated ->
+                connections = connections.toMutableList().also { it[index] = updated }
+            },
+            onToggleActive = { index ->
+                val target = connections[index]
+                val toggled = target.copy(active = !target.active)
+                val nextList = connections.toMutableList().also { it[index] = toggled }
+                connections = nextList
+                XIntentPreferences.setBridges(context, nextList)
+                if (toggled.active) {
+                    if (toggled.normalizedUrl.isNotBlank()) {
+                        XIntentClient.connectBridge(context, toggled)
+                    }
+                } else {
+                    XIntentTransport.disconnectBridge(context, toggled.id)
+                }
+            },
+            onRemoveConnection = { index ->
+                val target = connections[index]
+                XIntentTransport.removeBridgeSession(context, target.id)
+                val nextList = connections.toMutableList().also { it.removeAt(index) }
+                connections = nextList
+                XIntentPreferences.setBridges(context, nextList)
+            },
+            onSendPeer = { index ->
+                val target = connections[index]
+                XIntentPreferences.setBridges(context, connections)
+                isSending = true
+                coroutineScope.launch {
+                    val res = XIntentDispatcher.sendBridgePeerIntent(context, target)
+                    isSending = false
+                    Toast.makeText(
+                        context,
+                        if (res.success) "Peered with ${target.name}!" else "Peer failed: ${res.errorMessage}",
+                        Toast.LENGTH_SHORT,
+                    ).show()
+                }
+            },
+            onSendUnpeer = { index ->
+                val target = connections[index]
+                isSending = true
+                coroutineScope.launch {
+                    val res = XIntentDispatcher.sendBridgeUnpeerIntent(context, target)
+                    isSending = false
+                    Toast.makeText(
+                        context,
+                        if (res.success) "Unpeered from ${target.name}!" else "Unpeer failed: ${res.errorMessage}",
+                        Toast.LENGTH_SHORT,
+                    ).show()
+                }
+            },
+            onAddConnection = {
+                val suggestedName = when {
+                    connections.none { it.name.equals("user-desktop", ignoreCase = true) } -> "user-desktop"
+                    connections.none { it.name.equals("user-laptop", ignoreCase = true) } -> "user-laptop"
+                    else -> "host-${connections.size + 1}"
+                }
+                val newConn = BridgeConfig(
+                    id = "bridge-${UUID.randomUUID().toString().take(8)}",
+                    name = suggestedName,
+                    url = "",
+                    active = true,
+                )
+                connections = connections + newConn
+            },
+        )
+
         Text("Configuration & App Targets", style = MaterialTheme.typography.titleMedium)
 
-        OutlinedTextField(value = serverUrl, onValueChange = { serverUrl = it }, label = { Text("Matchbox HTTP Bridge URL") }, placeholder = { Text(XIntentPreferences.DEFAULT_SERVER_URL) }, modifier = Modifier.fillMaxWidth())
         OutlinedTextField(value = hostname, onValueChange = { hostname = it }, label = { Text("Host Name") }, placeholder = { Text(XIntentPreferences.DEFAULT_HOSTNAME) }, modifier = Modifier.fillMaxWidth(), singleLine = true)
         OutlinedTextField(
             value = udpPort.takeIf { it > 0 }?.toString().orEmpty(),
@@ -185,40 +260,39 @@ fun MainScreen(modifier: Modifier = Modifier) {
         OutlinedTextField(value = action2App, onValueChange = { action2App = it }, label = { Text("XIntent Action 2 Target App") }, placeholder = { Text("cool-bible") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
         OutlinedTextField(value = action3App, onValueChange = { action3App = it }, label = { Text("XIntent Action 3 Target App") }, placeholder = { Text("cool-clips") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
         OutlinedTextField(value = ttsTargetApp, onValueChange = { ttsTargetApp = it }, label = { Text("TTS Target App (ui.TextToSpeech)") }, placeholder = { Text("cool-tts") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
-        OutlinedTextField(value = defaultRemoteDevice, onValueChange = { defaultRemoteDevice = it }, label = { Text("Default Remote Device Target") }, placeholder = { Text("user-desktop") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
 
-        RoutingModeSelector("🎵 Audio Output Routing Policy (xaudio)", audioRoutingMode, "doLocalAudioCapture", "normal", "doRemoteAudioCapture") {
+        RoutingModeSelector("🎵 Audio Output Routing Policy (xaudio)", audioRoutingMode, "doLocalAudioCapture", "normal", "doRemoteAudioCapture", connections) {
             audioRoutingMode = it
             XIntentPreferences.setAudioRoutingMode(context, it)
         }
-        RoutingModeSelector("🗣️ Text to Speech Routing Policy (ui.TextToSpeech)", ttsRoutingMode, "doLocalTtsCapture", "normal", "doRemoteTtsCapture") {
+        RoutingModeSelector("🗣️ Text to Speech Routing Policy (ui.TextToSpeech)", ttsRoutingMode, "doLocalTtsCapture", "normal", "doRemoteTtsCapture", connections) {
             ttsRoutingMode = it
             XIntentPreferences.setTtsRoutingMode(context, it)
         }
-        RoutingModeSelector("📋 Clipboard Routing Policy (ui.Copy / ui.Paste)", clipboardRoutingMode, "doLocalClipboardCapture", "normal", "doRemoteClipboardCapture") {
+        RoutingModeSelector("📋 Clipboard Routing Policy (ui.Copy / ui.Paste)", clipboardRoutingMode, "doLocalClipboardCapture", "normal", "doRemoteClipboardCapture", connections) {
             clipboardRoutingMode = it
             XIntentPreferences.setClipboardRoutingMode(context, it)
         }
-        RoutingModeSelector("📁 File System Routing Policy (fs.PickFile / fs.SendTo)", fsRoutingMode, "doLocalFsCapture", "normal", "doRemoteFsCapture") {
+        RoutingModeSelector("📁 File System Routing Policy (fs.PickFile / fs.SendTo)", fsRoutingMode, "doLocalFsCapture", "normal", "doRemoteFsCapture", connections) {
             fsRoutingMode = it
             XIntentPreferences.setFsRoutingMode(context, it)
         }
 
         Button(
             onClick = {
-                XIntentPreferences.setServerUrl(context, serverUrl)
+                XIntentPreferences.setBridges(context, connections)
+                connections = XIntentPreferences.getBridges(context)
                 XIntentPreferences.setHostname(context, hostname)
                 XIntentClient.setUdpPort(context, udpPort.takeIf { it > 0 } ?: XIntentPreferences.DEFAULT_UDP_PORT)
                 XIntentPreferences.setTargetApp(context, 1, action1App)
                 XIntentPreferences.setTargetApp(context, 2, action2App)
                 XIntentPreferences.setTargetApp(context, 3, action3App)
                 XIntentPreferences.setTtsTargetApp(context, ttsTargetApp)
-                XIntentPreferences.setDefaultRemoteDevice(context, defaultRemoteDevice)
                 XIntentPreferences.setAudioRoutingMode(context, audioRoutingMode)
                 XIntentPreferences.setTtsRoutingMode(context, ttsRoutingMode)
                 XIntentPreferences.setClipboardRoutingMode(context, clipboardRoutingMode)
                 XIntentPreferences.setFsRoutingMode(context, fsRoutingMode)
-                Toast.makeText(context, "Saved Routing Policies & Settings!", Toast.LENGTH_SHORT).show()
+                Toast.makeText(context, "Saved Connections & Routing Policies!", Toast.LENGTH_SHORT).show()
                 refreshApiTags()
             },
             modifier = Modifier.fillMaxWidth(),
@@ -226,7 +300,7 @@ fun MainScreen(modifier: Modifier = Modifier) {
             Text("Save Configuration & Refresh Tags")
         }
 
-        TransportStatusSection(context, webSocketState, udpState)
+        TransportStatusSection(context, webSocketState, udpState, connections, bridgeStates)
 
         WebCardsSection(
             discoveredAppCards = discoveredAppCards,
@@ -234,10 +308,12 @@ fun MainScreen(modifier: Modifier = Modifier) {
             onCardAppChange = { cardAppInput = it },
             cardNameInput = cardNameInput,
             onCardNameChange = { cardNameInput = it },
-            onLaunchCard = { app, card ->
+            onLaunchCard = { app, card, bridgeId, bridgeUrl ->
                 val intent = Intent(context, CardsActivity::class.java).apply {
                     putExtra(CardsActivity.EXTRA_APP_NAME, app)
                     putExtra(CardsActivity.EXTRA_CARD_NAME, card)
+                    if (bridgeId.isNotBlank()) putExtra(CardsActivity.EXTRA_BRIDGE_ID, bridgeId)
+                    if (bridgeUrl.isNotBlank()) putExtra(CardsActivity.EXTRA_BRIDGE_URL, bridgeUrl)
                 }
                 context.startActivity(intent)
             },
