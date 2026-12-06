@@ -13,7 +13,7 @@ The channel-state core of the busmaster. A channel multiplexes one control strea
   - `corkedWindows` (Set), `beginLiveMigrateWindows` (Set).
 - `newChannel(senderWin, txId, xintentIntent)` — reuses an existing channel for the same `(senderWin, txId)`, else mints `channelNum >= CHANNEL_BASE` and stores the channel object `{ channelNum, senderWin, senderCookie (orig txId), handlerWin, intent, xintentIntent }`.
 - `closeChannel(channelObj)` — removes from both maps.
-- `getChannel(senderWin, channel)` — `< CHANNEL_BASE` → client lookup, else server lookup.
+- `getChannel(senderWin, channel)` — falsy/`0` channel → `null` (un-channeled frames are not looked up); `< CHANNEL_BASE` → client lookup, else server lookup.
 - `getChannelToSend(targetWin, channelObj)` — what to send back: `{channel: 0}` for virtual, `{txId: senderCookie}` to the original sender, `{channel: channelNum}` to anyone else.
 - `createVirtualChannel(senderWin, xintentIntent)` — transient channel 0 with `senderWin: null` for un-channeled routing frames.
 - `getChannelForMessage(message)` — resolves the channel and logs unknown/unregistered senders.
@@ -32,3 +32,4 @@ The channel-state core of the busmaster. A channel multiplexes one control strea
 - Channel numbers wrap at `MAX_UINT32` back to `CHANNEL_BASE`.
 - Live-migrate control channels are exempt from corking/migration (`isLiveMigrateChannel`) so the migration protocol itself can flow while the card is mid-move.
 - `corkedForWin`/`corkQueue` are set on the channel object (not in a separate map); the router flushes them via `uncorkAndFlushWindowChannels`.
+- `getChannel` now guards `!channel` and returns `null` for channel 0, so channel-less frames (e.g. un-channeled routing/audit frames) never touch the client/server channel maps; callers (`xintent-router`, `xaudio`) treat "no channel" as a normal state and only allocate on SYN frames that carry a channel number.

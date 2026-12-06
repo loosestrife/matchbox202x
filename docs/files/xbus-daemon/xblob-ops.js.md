@@ -8,7 +8,7 @@ The data plane of the busmaster's blob store. The `xblob.js` handlers sit on top
 
 ## Key exports / API
 - `xblobRegistry` — `{ [blobId]: { typeAtom, links[], softLinks[], hosts[], size?, aliases? } }`.
-- `xblobCreate(senderWin, hostWin, typeAtom, initialHardLinker)` — resolves the default host (owner of the `XBLOB_HOST_<hostname>` selection, falling back to `senderWin`), seeds `links` (primary hard-linker + sender), optionally soft-links the primary host, mints a new ID from `nextOpaqueBlobId` (starts at `0x100`), and returns the ID.
+- `xblobCreate(senderWin, hostWin, typeAtom, initialHardLinker)` — resolves the default host (owner of the `XBLOB_HOST_<hostname>` selection, where `<hostname>` is `xintent.getLocalHostname()`, falling back to `senderWin`), seeds `links` (primary hard-linker + sender), optionally soft-links the primary host, mints a new ID from `nextOpaqueBlobId` (starts at `0x100`), and returns the ID.
 - `implicitXBlobGrant(blobId, grantee)` — pushes `grantee` onto `links` (no auth check; "implicit").
 - `xblobUnlink(blobId, unlinkWin)` — removes an exact link or (via `findLinkIndex`) a link whose client bits match above the resource mask; notifies destructors when hard links hit 0; then `gc.checkForDeletion`.
 - `implicitXBlobTransfer(blobId, fromWin, toWin)` — `implicitXBlobGrant(toWin)` + `xblobUnlink(fromWin)`.
@@ -18,8 +18,8 @@ The data plane of the busmaster's blob store. The `xblob.js` handlers sit on top
 
 ## Dependencies
 - Imports:
-  - `os` (Node builtin, for `os.hostname()` in default-host resolution),
-  - `x11-promises/xintent.js`,
+  - `os` (Node builtin — still imported, but no longer used),
+  - `x11-promises/xintent.js` (`getLocalHostname()` for default-host resolution),
   - `server-tools` (`Logger`),
   - `./index` (`X`, `InternAtom`/`GetSelectionOwner` for host resolution),
   - `./xblob-gc.js` (`gc`).
@@ -27,5 +27,5 @@ The data plane of the busmaster's blob store. The `xblob.js` handlers sit on top
 
 ## Notes
 - `implicit*` functions deliberately perform no access check — authorization is decided upstream by the XSecure policy layer (`cool-intent-router`) before the handler's `accept` runs.
-- Default host discovery uses an X selection named `XBLOB_HOST_<os.hostname()>`; the local blob host (cool-service-lighter) is expected to claim it, otherwise `senderWin` is used.
+- Default host discovery uses an X selection named `XBLOB_HOST_<hostname>`; the hostname comes from `xintent.getLocalHostname()` (the `XBLOB_HOSTNAME` env override, falling back to `os.hostname()`, which is why the `os` import is now vestigial). The local blob host (cool-service-lighter / cool-blob-host) is expected to claim it, otherwise `senderWin` is used.
 - Alias IDs are chosen to never collide with future mints (`nextOpaqueBlobId` is advanced past any explicit alias).

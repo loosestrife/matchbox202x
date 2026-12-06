@@ -8,7 +8,7 @@ The audio half of the busmaster (paired with XINTENT routing and the XBlob store
 
 ## Key exports / API
 - `handleXAudioGetAudioOutputsV0` — handler object (`parse`/`securityContext`/`accept`). Lists sinks from `lighterAudioRegistry` and `windowRegistry`, replies with event `xaudio.GetAudioOutputsResponse` (`disposition: 'final'`, `controlWord: 3`).
-- `handleXAudioPlayV0` — resolves a channel (`xchannel.getChannelForMessage`); on SYN (`controlWord & 1`) allocates via `xchannel.newChannel`; sets `channelObj.handlerWin` to the sink; dispatches via `xintent.sendXAudioPlayV0 || xintent.sendXIntentIntentV0`.
+- `handleXAudioPlayV0` — resolves a channel (`xchannel.getChannelForMessage`); on SYN (`controlWord & 1`) with `channel > 0` and no existing channel, allocates via `xchannel.newChannel` (channel-0 SYN frames are not channel-bearing); sets `channelObj.handlerWin` to the sink; dispatches via `xintent.sendXAudioPlayV0 || xintent.sendXIntentIntentV0`.
 - `handleXAudioControlV0` — routes control frames to the channel's `handlerWin` (or re-discovers the sink), same dispatch fallback.
 - `xaudioUnregisterWindow(destroyedWin)` — called on window destroy; closes any active channels whose sender or handler is the dead window.
 - Internal: `findXAudioSinkWindow()` — discovery order: owner of the `SESSION_SPEAKERS` selection → first `lighterAudioRegistry` entry with a `wid` → first `windowRegistry` window with an `XAudioSink`.
@@ -24,5 +24,5 @@ The audio half of the busmaster (paired with XINTENT routing and the XBlob store
 
 ## Notes
 - A "sink" is either a lighter package (`SERVICE_MANIFEST_TOML` with `XAudioSink`) or a normal window whose `MATCHBOX_TOML` has an `XAudioSink` key.
-- Play streams are SYN/FIN framed on the channel: bit 0 (`controlWord & 1`) marks SYN (channel setup); the channel's `handlerWin` is pinned to the chosen sink for the life of the stream.
+- Play streams are SYN/FIN framed on the channel: bit 0 (`controlWord & 1`) marks SYN (channel setup); the channel's `handlerWin` is pinned to the chosen sink for the life of the stream. Only SYN frames carrying a real channel number (`channel > 0`) create channels; un-channeled play traffic is dispatched on channel 0.
 - `XAUDIO_PLAY_RESPONSE_V0` is handled by the intent-router (see `server.js` dispatch), not here.

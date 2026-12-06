@@ -11,7 +11,7 @@ Configuration layer for the cool-tts Python service. It is imported by the pipel
 - Arguments:
   - `infile` (positional, optional) — input text file.
   - `-o` / `--outfile` — output WAV path.
-  - `--tts` — backend choice, `["kokoro", "qwen3", "piper", "reverb"]`, default `"reverb"`.
+  - `--tts` — backend choice, `["kokoro", "qwen3", "piper", "reverb"]`, default `"piper"`.
   - `--voice` — voice model/preset (or saved `.npz`/`.json` voice path for reverb), default `None`.
   - `--language` — language code for TTS backends that support it (e.g. `en`, `de`, `fr`, `es`, `it`, `pl`, `pt`), default `None`.
   - `--variant` — model weight variant (e.g. `fp32`, `fp16`, `int8`, `int4` for reverb), default `"int8"`.
@@ -29,6 +29,7 @@ Configuration layer for the cool-tts Python service. It is imported by the pipel
 - Used by: `make_wavs/make_wavs.py` (`from .conf import conf`), `make_wavs/tts/tts_kokoro.py` (`from ..conf import conf`), `make_wavs/tts/tts_qwen3.py` (`from ..conf import conf`), `make_wavs/tts/tts_reverb.py` (lazy `_get_conf()` inside `ReverbTTS.__init__`).
 
 ## Notes
+- The `--tts` default is `"piper"`; `"reverb"` remains a valid choice but is an optional backend (its `reverb-tts` + torch-family deps are commented out in `pyproject.toml`, so `--tts reverb` needs them installed separately).
 - `parser.parse_args()` runs at import time (module-level side effect), so importing `conf` consumes CLI arguments; the package is designed to be driven as a script (`python -m make_wavs`), not imported casually.
 - `--rate` sets a default sample rate, but the actual WAV is written at the rate the engine returns from `generate_samples`.
 - `--ref-audio`/`--ref-text` only mean anything to the reverb backend; the others ignore them.

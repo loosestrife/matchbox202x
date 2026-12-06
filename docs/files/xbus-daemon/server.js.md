@@ -10,15 +10,15 @@ This is the heart of xbus-daemon: it turns raw X11 `ClientMessage` traffic into 
 - `buildDispatchAtomsMap()` / `internAndBuildDispatchTable()` — atom name → handler map, then atom ID → handler dispatch table.
   - `XINTENT_INTENT_V0` → `router.handleXIntentIntentV0`
   - `XINTENT_EVENT_V0`, `XAUDIO_PLAY_RESPONSE_V0` → `router.handleForwardingOfXChannelJsonFrame`
-  - `XBLOB_CREATE/GRANT/UNLINK/TRANSFER/BROADCAST/STREAM_CLOSED/SOFT_LINK/SOFT_UNLINK/ANNOUNCE_HOST/DROP_HOST/HOST_CONNECT_V0` → `xblob.*`
+  - `XBLOB_CREATE/GRANT/UNLINK/TRANSFER/BROADCAST/STREAM_CLOSED/SOFT_LINK/SOFT_UNLINK/ANNOUNCE_HOST/DROP_HOST/HOST_CONNECT/LINK_COST/QUERY_BLOB_V0` → `xblob.*`
   - `XAUDIO_GET_AUDIO_OUTPUTS/PLAY/CONTROL_V0` → `xaudio.*`
   - `XHTML_CORK_WINDOW_V0`, `XHTML_MIGRATE_WINDOW_V0` → `router.*`
-  - `NON_DISPATCH_ATOMS` — atoms interned but not routed (e.g. `MATCHBOX_TOML`, `AGGREGATE_TOML`, `SERVICE_MANIFEST_TOML`, `XBLOB_CREATE_RESPONSE_V0`).
+  - `NON_DISPATCH_ATOMS` — atoms interned but not routed (e.g. `MATCHBOX_TOML`, `AGGREGATE_TOML`, `SERVICE_MANIFEST_TOML`, `XBLOB_CREATE_RESPONSE_V0`, `XBLOB_QUERY_BLOB_RESPONSE_V0`, `XBLOB_NUMA_TOPOLOGY`, `XINTENT_POLICY_ROUTER`).
 - `createRouterWindowOrExit()` — exits 0 if a router already owns the XINTENT selection; otherwise creates the 1×1 router window with `WM_NAME=XCHANNEL_BUSMASTER` and `_NET_WM_PID`.
-- `advertiseRouterWindowAndSelections()` — sets selection owner for `XCHANNEL`, `XINTENT`, `XBLOB_X_SERVER_LOCAL_BLOB_HOST`, `XBLOB_X_SERVER_LOCAL_XBLOB_HOST`; writes router window ID into root properties.
-- `processDispatchedClientMessage()` / `applySecurityDecision()` — parse frame, run `policyEngine.checkXSecurePolicy`, then `accept`/`401`/`404`/`disconnect`.
+- `advertiseRouterWindowAndSelections()` — sets selection owner for `XCHANNEL` and `XINTENT` only; writes router window ID into root properties; then publishes the initial `XBLOB_NUMA_TOPOLOGY` property via `xblob.topology.publishTopologyProperty`.
+- `processDispatchedClientMessage()` / `applySecurityDecision()` — parse frame, run `policyEngine.checkXSecurePolicy`, then `accept`/`401`/`404`/`disconnect`; the X connection (`daemon.X`) is passed as the second `accept`/`401`/`404` argument so handlers can issue follow-up X calls.
 - `handleRouterClientMessage()` — resolve atom name, look up handler, enqueue a per-client task.
-- `handleLifecycleEvent()` — `CreateNotify`/`PropertyNotify` (MATCHBOX_TOML, SERVICE_MANIFEST_TOML) trigger TOML parsing; `DestroyNotify` triggers `xintentUnregisterWindow` + `xblobUnlinkWindow` + `xaudioUnregisterWindow`.
+- `handleLifecycleEvent()` — `CreateNotify`/`PropertyNotify` (MATCHBOX_TOML, SERVICE_MANIFEST_TOML) trigger TOML parsing; `DestroyNotify` triggers `xintentUnregisterWindow` + `xblobUnlinkWindow` + `xblob.unregisterHost` + `xaudioUnregisterWindow`.
 - `startRouter()` — top-level: builds dispatch table, enables root substructure notify, installs the `rawX.on('event')` listener, does initial `getAllMatchboxToml()`, then advertises.
 - `enqueueClientTask(clientId, taskFn, ctx)` — per-client FIFO promise chain, each task run inside `alStorage` with client context; errors are logged, not thrown.
 

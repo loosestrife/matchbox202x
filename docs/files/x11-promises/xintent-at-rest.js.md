@@ -15,7 +15,7 @@ Transport-agnostic codec shared by the JS blob HTTP layer (`xintent-blob-http.js
 
 ## Dependencies
 - Imports: none (pure Node `Buffer`).
-- Used by: `xintent-blob-http.js` and `xintent.js` (both import and re-export both functions); transitively `cool-http-bridge/ws-server.js`, `cool-http-bridge/route-xblob.js`, `cool-service-lighter/routes/put.js`, `tests/test-xblob.js`.
+- Used by: `xintent-blob-http.js` and `xintent.js` (both import and re-export both functions); transitively `cool-http-bridge/ws-server.js`, `cool-http-bridge/route-xblob.js`, `tests/test-xblob.js`.
 
 ## Notes
 - A "blob wrapper" is any object carrying `data` or `xblobType` but NOT `intent`/`event`/`action` — intent/event payloads pass through unwrapped so JSON intent frames stay recognizable.

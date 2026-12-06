@@ -24,9 +24,11 @@ Binary, media, model, lock, and generated artifacts are intentionally not docume
 ## Core daemon & protocol layer
 ### xbus-daemon (session-bus daemon: XBLOB / XAUDIO / XCHANNEL / XINTENT)
 - [`xbus-daemon/index.js`](files/xbus-daemon/index.js.md)
+- [`xbus-daemon/matchbox.toml`](files/xbus-daemon/matchbox.toml.md)
 - [`xbus-daemon/server.js`](files/xbus-daemon/server.js.md)
 - [`xbus-daemon/xblob.js`](files/xbus-daemon/xblob.js.md)
 - [`xbus-daemon/xblob-ops.js`](files/xbus-daemon/xblob-ops.js.md)
+- [`xbus-daemon/xblob-topology.js`](files/xbus-daemon/xblob-topology.js.md)
 - [`xbus-daemon/xblob-gc.js`](files/xbus-daemon/xblob-gc.js.md)
 - [`xbus-daemon/xaudio.js`](files/xbus-daemon/xaudio.js.md)
 - [`xbus-daemon/xchannel.js`](files/xbus-daemon/xchannel.js.md)
@@ -49,6 +51,24 @@ Binary, media, model, lock, and generated artifacts are intentionally not docume
 - [`x11-promises/xintent-at-rest.js`](files/x11-promises/xintent-at-rest.js.md)
 - [`x11-promises/xintent_at_rest.py`](files/x11-promises/xintent_at_rest.py.md)
 
+### cool-blob-host (standalone XBLOB data-plane daemon, multi-host over ssh -X)
+- [`cool-blob-host/index.js`](files/cool-blob-host/index.js.md)
+- [`cool-blob-host/matchbox.toml`](files/cool-blob-host/matchbox.toml.md)
+- [`cool-blob-host/remote-fetch.js`](files/cool-blob-host/remote-fetch.js.md)
+- [`cool-blob-host/ssh-mux.js`](files/cool-blob-host/ssh-mux.js.md)
+- [`cool-blob-host/x11-prop-transport.js`](files/cool-blob-host/x11-prop-transport.js.md)
+- [`cool-blob-host/alert.js`](files/cool-blob-host/alert.js.md)
+- [`cool-blob-host/xres-pid.js`](files/cool-blob-host/xres-pid.js.md)
+- [`cool-blob-host/xblob-globals.js`](files/cool-blob-host/xblob-globals.js.md)
+- [`cool-blob-host/xblob-server.js`](files/cool-blob-host/xblob-server.js.md)
+- [`cool-blob-host/routes/get.js`](files/cool-blob-host/routes/get.js.md)
+- [`cool-blob-host/routes/post.js`](files/cool-blob-host/routes/post.js.md)
+- [`cool-blob-host/routes/put.js`](files/cool-blob-host/routes/put.js.md)
+
+### cool-notifications (ui.Alert handler: XINTENT → zenity dialog)
+- [`cool-notifications/index.js`](files/cool-notifications/index.js.md)
+- [`cool-notifications/matchbox.toml`](files/cool-notifications/matchbox.toml.md)
+
 ## HTTP bridges & intent routing
 ### cool-http-bridge
 - [`cool-http-bridge/index.js`](files/cool-http-bridge/index.js.md)
@@ -69,19 +89,25 @@ Binary, media, model, lock, and generated artifacts are intentionally not docume
 - [`cool-intent-router/xsecure.js`](files/cool-intent-router/xsecure.js.md)
 - [`cool-intent-router/matchbox.toml`](files/cool-intent-router/matchbox.toml.md)
 
+### paperclip-intents (Clippy-style XINTENT policy router)
+- [`paperclip-intents/index.js`](files/paperclip-intents/index.js.md)
+- [`paperclip-intents/matchbox.toml`](files/paperclip-intents/matchbox.toml.md)
+
+### purple-monkey-intents (BonziBuddy-style XINTENT policy router + mascot)
+- [`purple-monkey-intents/index.js`](files/purple-monkey-intents/index.js.md)
+- [`purple-monkey-intents/mascot-window.js`](files/purple-monkey-intents/mascot-window.js.md)
+- [`purple-monkey-intents/sprite.js`](files/purple-monkey-intents/sprite.js.md)
+- [`purple-monkey-intents/matchbox.toml`](files/purple-monkey-intents/matchbox.toml.md)
+
 ### cool-service-lighter (intent dispatch + process supervision)
 - [`cool-service-lighter/index.js`](files/cool-service-lighter/index.js.md)
 - [`cool-service-lighter/daemon-launcher.js`](files/cool-service-lighter/daemon-launcher.js.md)
 - [`cool-service-lighter/intent-dispatcher.js`](files/cool-service-lighter/intent-dispatcher.js.md)
 - [`cool-service-lighter/intent-registry.js`](files/cool-service-lighter/intent-registry.js.md)
 - [`cool-service-lighter/process-supervisor.js`](files/cool-service-lighter/process-supervisor.js.md)
-- [`cool-service-lighter/xblob-host.js`](files/cool-service-lighter/xblob-host.js.md)
-- [`cool-service-lighter/xblob-server.js`](files/cool-service-lighter/xblob-server.js.md)
-- [`cool-service-lighter/xblob-globals.js`](files/cool-service-lighter/xblob-globals.js.md)
+- [`cool-service-lighter/file-picker.js`](files/cool-service-lighter/file-picker.js.md)
 - [`cool-service-lighter/xaudio-node.js`](files/cool-service-lighter/xaudio-node.js.md)
-- [`cool-service-lighter/routes/get.js`](files/cool-service-lighter/routes/get.js.md)
-- [`cool-service-lighter/routes/post.js`](files/cool-service-lighter/routes/post.js.md)
-- [`cool-service-lighter/routes/put.js`](files/cool-service-lighter/routes/put.js.md)
+- [`cool-service-lighter/test/provides.test.js`](files/cool-service-lighter/test/provides.test.js.md)
 
 ### server-tools (shared HTTP utilities)
 - [`server-tools/index.js`](files/server-tools/index.js.md)
@@ -233,16 +259,19 @@ Binary, media, model, lock, and generated artifacts are intentionally not docume
 - [`tests/test_atd_data_transfer.js`](files/tests/test_atd_data_transfer.js.md)
 - [`tests/test_atd_espresso_live_migrate.js`](files/tests/test_atd_espresso_live_migrate.js.md)
 - [`tests/test_atd_process_text_bible.js`](files/tests/test_atd_process_text_bible.js.md)
+- [`tests/test_cool_blob_host_standalone.js`](files/tests/test_cool_blob_host_standalone.js.md)
 - [`tests/test_cool_terminal.js`](files/tests/test_cool_terminal.js.md)
 - [`tests/test_cool_terminal_live_migrate.js`](files/tests/test_cool_terminal_live_migrate.js.md)
 - [`tests/test_fd_rights_python.py`](files/tests/test_fd_rights_python.py.md)
 - [`tests/test_final_copy_send_to.js`](files/tests/test_final_copy_send_to.js.md)
+- [`tests/test_intent_routing_policies.js`](files/tests/test_intent_routing_policies.js.md)
 - [`tests/test_readablestream_blob_promotion.py`](files/tests/test_readablestream_blob_promotion.py.md)
 - [`tests/test_transcode_mock_flammenwerfer.js`](files/tests/test_transcode_mock_flammenwerfer.js.md)
 - [`tests/test_transcode_pipeline.py`](files/tests/test_transcode_pipeline.py.md)
 - [`tests/test_transcode_real_final_copy_pro.js`](files/tests/test_transcode_real_final_copy_pro.js.md)
+- [`tests/test_xblob_numa_multihop.js`](files/tests/test_xblob_numa_multihop.js.md)
 - [`tests/test_xhtml_live_migrate.js`](files/tests/test_xhtml_live_migrate.js.md)
 - [`tests/test_zero_copy_append_paste.js`](files/tests/test_zero_copy_append_paste.js.md)
 
 ---
-**Total: 205 per-file docs** (excludes binary/media/model/lock/generated artifacts).
+**Total: 226 per-file docs** (excludes binary/media/model/lock/generated artifacts).

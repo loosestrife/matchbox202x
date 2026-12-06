@@ -4,7 +4,7 @@
 Reverb-TTS backend. Wraps the `reverb_tts` package (Hugging Face model `software-mansion/Reverb-TTS`) and synthesizes text to int16 samples via the `generate_samples` interface, supporting preset voices, saved voice files, and zero-shot voice cloning from a reference audio clip.
 
 ## Role in the architecture
-The default engine (`conf.tts` defaults to `"reverb"`) behind `TTS_REGISTRY['reverb']`. Because its dependency (`reverb-tts`) is active in `pyproject.toml` (along with the torch family), it is the backend that ships out of the box for the `ui.TextToSpeech` intent.
+The optional engine behind `TTS_REGISTRY['reverb']` (the `conf.tts` default is now `"piper"`). Its dependency (`reverb-tts`) is commented out in `pyproject.toml` (along with the torch family), so it does not ship out of the box for the `ui.TextToSpeech` intent until those deps are uncommented and installed.
 
 ## Key exports / API
 - Module constants:
@@ -28,4 +28,4 @@ The default engine (`conf.tts` defaults to `"reverb"`) behind `TTS_REGISTRY['rev
 - First run downloads the HF model weights (`software-mansion/Reverb-TTS`) through `TTS.from_pretrained` — needs outbound HTTPS and a writable HF cache.
 - Zero-shot voice cloning requires **both** `--ref-audio` and `--ref-text` (the exact transcript); providing only one is a `ValueError` at construction.
 - The ROCm RDNA2 workaround runs before `reverb_tts` (and thus torch) is imported; a user-set `HSA_OVERRIDE_GFX_VERSION` is always respected.
-- `reverb-tts>=1.0.1` is active in `pyproject.toml`, alongside the torch family (`torch`/`torchvision`/`torchaudio`/`triton`/`triton-rocm` routed to the `pytorch-rocm` index).
+- `reverb-tts>=1.0.1` is commented out in `pyproject.toml`, alongside the torch family (`torch`/`torchvision`/`torchaudio`/`triton`/`triton-rocm`) and the `pytorch-rocm` index/source routing — this is an optional backend by default; uncomment those lines to enable it.
