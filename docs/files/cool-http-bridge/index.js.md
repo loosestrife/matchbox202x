@@ -23,7 +23,7 @@ Middleware:
 
 Routes:
 - `POST /intent/:namespace/:action` → `routeIntent`
-- XBlob: `POST|PUT /xblob`, `/xblob/XBlobCreate`, `/blobs`; `POST /xblob/XBlobRead|Transfer|Grant|Unlink|SoftLink|SoftUnlink|Broadcast`; `PUT /xblob/:blobId`, `/blobs/:blobId`; `POST /xblob/XBlobWrite`, `/xblob/:blobId`, `/blobs/:blobId`; `GET /xblob/:blobId`, `/blobs/:blobId`; `DELETE /xblob/XBlobUnlink`, `/xblob`, `/xblob/:blobId`, `/blobs/:blobId`; broadcast `POST /blobs/:blobId/broadcast`, `/xblob/:blobId/broadcast`
+- XBlob: `POST|PUT /xblob`, `/xblob/XBlobCreate`, `/blobs`; `POST /xblob/XBlobRead|Transfer|Grant|Unlink|SoftLink|SoftUnlink|Broadcast`; `POST /xblob/pull` → `routeXBlobPull` (bridge-to-bridge direct-pull probe; this bridge always answers `501` so the near bridge falls back to streaming push); `PUT /xblob/:blobId`, `/blobs/:blobId`; `POST /xblob/XBlobWrite`, `/xblob/:blobId`, `/blobs/:blobId`; `GET /xblob/:blobId`, `/blobs/:blobId`; `DELETE /xblob/XBlobUnlink`, `/xblob`, `/xblob/:blobId`, `/blobs/:blobId`; broadcast `POST /blobs/:blobId/broadcast`, `/xblob/:blobId/broadcast`
 - Card sessions: `POST /api/card-session`, `POST /api/card-nat`, `ALL /api/card-snapshot/:cardWin`, `POST /api/card-hydrated`, `DELETE /api/card-session/:cardWin`
 - Static/asset: `GET /favicon.ico`, `/apps/favicon.ico`, `/matchbox202x.js` (no-cache), `GET /apps/:app`, `/apps/:app/*path` → `routeApp`
 - `GET /api/tags` (merges `aggregateTomlAsObject()` + `getApps()`)
@@ -38,3 +38,4 @@ Routes:
 - `broadcastWsFrame` fans a frame out to the `wsClients` set maintained by the WebSocket server.
 - `app.set('json spaces', 2)` pretty-prints JSON responses.
 - Card snapshot endpoint waits up to 1200ms for a WS `xhtml.RequestSnapshot` reply, falling back to a synthesized snapshot from `hydratedReport`.
+- `POST /xblob/pull` (registered in `registerRoutes` per the bridge-to-bridge transfer protocol in `polyfills.md`) is answered by `routeXBlobPull` with `501 { status: 'not_implemented' }` + `Matchbox-Bridge: 1.0`, advertising that direct pull is not enabled on this bridge; the near bridge (e.g. Flammenwerfer) then transparently falls back to hairpin push `GET <origin>/xblob/<id>` → `PUT /xblob`.

@@ -1,0 +1,28 @@
+# Flammenwerfer/app/src/test/java/org/xintent/flammenwerfer/MultiBridgeAndNatTest.kt
+
+## Purpose
+Host-side JUnit 4 unit test (no device, no network) for the "multiple connections from flammenwerfer" feature: multi-bridge config serialization, `remote:` routing-mode helpers, `BridgeRegistry` target resolution, cross-bridge catalog merging with collision disambiguation, and the `XBlobNatManager` XBLOB NAT table (virtual id allocation, direct-pull fast path, 501-pull→pipe fallback, replica caching). Runs on the dev machine JVM via `./gradlew :app:test`.
+
+## Role in the architecture
+Pins the wire-level contract that Flammenwerfer can hang off two buses at once (fixtures `user-desktop` and `user-laptop`): the bridge list round-trips through SharedPreferences JSON, pickers can disambiguate same-named apps on different bridges via `bridge.name:appId` prefixes, and a cross-bridge intent payload has its blob field rewritten from the near-bus id to the far-local id — first by direct pull, then by hairpin streaming when the far bridge answers 501 — with the far id cached so the blob crosses the bridge only once. All transfer I/O is faked by overwriting the `@Volatile` `directPullHandler` / `pipeHandler` hooks, so no HTTP ever happens.
+
+## Key exports / public API
+- Class `MultiBridgeAndNatTest` (package `org.xintent.flammenwerfer`), fixtures `desktopBridge` (`user-desktop`, `https://user-desktop.ts.net:12346`) and `laptopBridge` (`user-laptop`, `https://user-laptop.ts.net:12346`); `@Before`/`@After` call `BridgeRegistry.clearCatalogMappings()` + `XBlobNatManager.resetForTesting()`. Six test cases:
+  - `serializeAndParseBridgesRoundTrip()` — `XIntentPreferences.serializeBridges` → `parseBridgesJson` round-trips a 2-bridge list (laptop `active = false`), preserving names, `normalizedUrl`, and the active flag.
+  - `remoteRoutingModeHelpers()` — `remoteModeFor("user-laptop")` → `"remote:user-laptop"`; `extractRemoteTarget` round-trips it; `isRemoteRoutingMode` is true for both `remote:…` and legacy `doRemoteAudioCapture`-style modes; `extractRemoteTarget` is `null` for `normal` / `doLocalAudioCapture`.
+  - `bridgeRegistryResolvesByPrefixRoutingModeAndCatalog()` — `BridgeRegistry.resolveTargetBridge` against the 2-bridge list: `user-laptop:cool-ebooks` → laptop, `user-desktop:cool-clips` → desktop (host prefix), `routingMode = "remote:user-laptop"` → laptop, catalog ownership via `recordAppOwner("cool-ebooks", laptop.id)` → laptop, and a deactivated desktop is skipped in favor of the active laptop for an unknown app.
+  - `catalogMergerCombinesTwoBridgesAndDisambiguatesCollisions()` — feeds two literal `/api/tags` JSON bodies (both advertising `cool-clips`; desktop-only `cool-amp`; laptop-only `cool-ebooks`) into `XIntentCatalogParser.mergeTagsResponses`; asserts `parseAppCards` yields 2 cards with `bridgeName` `user-desktop` / `user-laptop`, `parseSendToTargets` contains both the plain `cool-clips` (desktop) and the disambiguated `user-laptop:cool-clips`, and `BridgeRegistry.getRecordedBridgeIdForApp` records ownership for both the raw `cool-ebooks` id and the prefixed `user-laptop:cool-clips`.
+  - `natManagerAllocatesVirtualIdsAndFallsBackFrom501PullToPipe()` — registering the same remote blob `0x123` on desktop and laptop yields distinct virtual ids, both `>= XBlobNatManager.VIRTUAL_BLOB_ID_BASE`. A fake `directPullHandler` asserts the pull descriptor (target = desktop URL, `sourceHost` = `user-laptop`, source = laptop URL, `sourceBlobIdHex` = `0x123`) and returns `DirectPullResult(null, 501, fallbackRecommended = true)`; the fake `pipeHandler` asserts the streaming direction (source = laptop `0x123` → target = desktop) and returns `"0x789"`. A cross-bridge `fs.SendTo` payload (`dataBlob: "0x123"`, laptop→desktop) is natted to `dataBlob: "0x789"` with exactly 1 pull + 1 pipe, and a second natted pass reuses the cached replica with zero further transfers.
+  - `natManagerUsesDirectPullFastPathWhenSupported()` — a fake pull returning `DirectPullResult("0x999", 200, fallbackRecommended = false)` makes `materializeForBridge(0x456L, laptop, desktop)` return `0x999L` with the pipe handler never called.
+
+## Dependencies
+### Imports
+- `kotlinx.coroutines.runBlocking`, `org.json.JSONObject`, `org.junit.{After, Before, Test}`, `org.junit.Assert.{assertEquals, assertNotEquals, assertNotNull, assertNull, assertTrue}`, `org.xintent.flammenwerfer.config.{BridgeConfig, BridgeRegistry, XIntentPreferences}`, `org.xintent.flammenwerfer.storage.{XBlobNatManager, XIntentBlobClient}`; same-package (no import): `XIntentCatalogParser` (`mergeTagsResponses`, `parseAppCards`, `parseSendToTargets`).
+
+### Used by
+- Nothing in-repo; executed by AGP's `test` source set runner (`./gradlew :app:test`) alongside `XIntentClientTest` and `IncomingTransferManagerTest`.
+
+## Notes
+- No network and no Android framework: `XIntentBlobClient.DirectPullResult` is used purely as the result type; the real HTTP lives in the default `directPullHandler`/`pipeHandler`, which `resetForTesting()` restores and each NAT test overwrites with counting fakes.
+- The small 32-bit ids in the fixtures (`0x123`, `0x456`, `0x789`, `0x999`) deliberately contrast with the virtual range: `VIRTUAL_BLOB_ID_BASE` is `0x10000001`, above the 32-bit unsigned space, so a virtual id can never be mistaken for a bus-local blob id.
+- The catalog-merge test doubles as the end-to-end proof of the ownership loop: `mergeTagsResponses` records `BridgeRegistry` ownership for both raw and `bridge.name:`-prefixed app ids, which `resolveTargetBridge` later consumes (asserted in the same test via `getRecordedBridgeIdForApp`).

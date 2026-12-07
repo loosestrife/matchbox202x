@@ -201,12 +201,14 @@ Binary, media, model, lock, and generated artifacts are intentionally not docume
 - [`Flammenwerfer/app/src/main/java/org/xintent/flammenwerfer/XIntentDocumentsProvider.kt`](files/Flammenwerfer/app/src/main/java/org/xintent/flammenwerfer/XIntentDocumentsProvider.kt.md)
 - [`Flammenwerfer/app/src/main/java/org/xintent/flammenwerfer/XIntentTextToSpeechService.kt`](files/Flammenwerfer/app/src/main/java/org/xintent/flammenwerfer/XIntentTextToSpeechService.kt.md)
 - [`Flammenwerfer/app/src/main/java/org/xintent/flammenwerfer/storage/XIntentBlobClient.kt`](files/Flammenwerfer/app/src/main/java/org/xintent/flammenwerfer/storage/XIntentBlobClient.kt.md)
+- [`Flammenwerfer/app/src/main/java/org/xintent/flammenwerfer/storage/XBlobNatManager.kt`](files/Flammenwerfer/app/src/main/java/org/xintent/flammenwerfer/storage/XBlobNatManager.kt.md)
 - [`Flammenwerfer/app/src/main/java/org/xintent/flammenwerfer/audio/LocalAudioPlayer.kt`](files/Flammenwerfer/app/src/main/java/org/xintent/flammenwerfer/audio/LocalAudioPlayer.kt.md)
 
 ### App: net, protocol, config, core, theme
 - [`Flammenwerfer/app/src/main/java/org/xintent/flammenwerfer/net/XIntentTransport.kt`](files/Flammenwerfer/app/src/main/java/org/xintent/flammenwerfer/net/XIntentTransport.kt.md)
 - [`Flammenwerfer/app/src/main/java/org/xintent/flammenwerfer/protocol/XIntentProtocolParser.kt`](files/Flammenwerfer/app/src/main/java/org/xintent/flammenwerfer/protocol/XIntentProtocolParser.kt.md)
 - [`Flammenwerfer/app/src/main/java/org/xintent/flammenwerfer/config/XIntentPreferences.kt`](files/Flammenwerfer/app/src/main/java/org/xintent/flammenwerfer/config/XIntentPreferences.kt.md)
+- [`Flammenwerfer/app/src/main/java/org/xintent/flammenwerfer/config/BridgeRegistry.kt`](files/Flammenwerfer/app/src/main/java/org/xintent/flammenwerfer/config/BridgeRegistry.kt.md)
 - [`Flammenwerfer/app/src/main/java/org/xintent/flammenwerfer/core/XIntentLogManager.kt`](files/Flammenwerfer/app/src/main/java/org/xintent/flammenwerfer/core/XIntentLogManager.kt.md)
 - [`Flammenwerfer/app/src/main/java/org/xintent/flammenwerfer/ui/theme/Color.kt`](files/Flammenwerfer/app/src/main/java/org/xintent/flammenwerfer/ui/theme/Color.kt.md)
 - [`Flammenwerfer/app/src/main/java/org/xintent/flammenwerfer/ui/theme/Theme.kt`](files/Flammenwerfer/app/src/main/java/org/xintent/flammenwerfer/ui/theme/Theme.kt.md)
@@ -241,6 +243,7 @@ Binary, media, model, lock, and generated artifacts are intentionally not docume
 - [`Flammenwerfer/app/src/test/java/org/xintent/flammenwerfer/ExampleUnitTest.kt`](files/Flammenwerfer/app/src/test/java/org/xintent/flammenwerfer/ExampleUnitTest.kt.md)
 - [`Flammenwerfer/app/src/test/java/org/xintent/flammenwerfer/XIntentClientTest.kt`](files/Flammenwerfer/app/src/test/java/org/xintent/flammenwerfer/XIntentClientTest.kt.md)
 - [`Flammenwerfer/app/src/test/java/org/xintent/flammenwerfer/IncomingTransferManagerTest.kt`](files/Flammenwerfer/app/src/test/java/org/xintent/flammenwerfer/IncomingTransferManagerTest.kt.md)
+- [`Flammenwerfer/app/src/test/java/org/xintent/flammenwerfer/MultiBridgeAndNatTest.kt`](files/Flammenwerfer/app/src/test/java/org/xintent/flammenwerfer/MultiBridgeAndNatTest.kt.md)
 - [`Flammenwerfer/app/src/androidTest/java/org/xintent/flammenwerfer/ExampleInstrumentedTest.kt`](files/Flammenwerfer/app/src/androidTest/java/org/xintent/flammenwerfer/ExampleInstrumentedTest.kt.md)
 - [`Flammenwerfer/app/src/androidTest/java/org/xintent/flammenwerfer/LiveMigrateEspressoWebTest.kt`](files/Flammenwerfer/app/src/androidTest/java/org/xintent/flammenwerfer/LiveMigrateEspressoWebTest.kt.md)
 - [`Flammenwerfer/app/src/androidTest/java/org/xintent/flammenwerfer/DataTransferInstrumentedTest.kt`](files/Flammenwerfer/app/src/androidTest/java/org/xintent/flammenwerfer/DataTransferInstrumentedTest.kt.md)
@@ -274,4 +277,4 @@ Binary, media, model, lock, and generated artifacts are intentionally not docume
 - [`tests/test_zero_copy_append_paste.js`](files/tests/test_zero_copy_append_paste.js.md)
 
 ---
-**Total: 226 per-file docs** (excludes binary/media/model/lock/generated artifacts).
+**Total: 229 per-file docs** (excludes binary/media/model/lock/generated artifacts).
