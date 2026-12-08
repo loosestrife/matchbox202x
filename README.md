@@ -553,6 +553,7 @@ If `Producer.Node != Consumer.Node`, the control plane emits an `XBlobStreamedCh
 ## 8.6 Shared Mutable State
 * To support XBlobBroadcast, XBlob will need a version number in the xblobs.  XBlobBroadcast will send the new version number in its XClientMessage and interested parties can request data with version number $>=n$
 * XBlob will need hard links and soft links
+
 Capability | Hard Link | Soft Link
 ---
 Bumps Refcount | Yes (Prevents deletion) | No (Ephemeral watcher)
