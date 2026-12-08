@@ -554,12 +554,12 @@ If `Producer.Node != Consumer.Node`, the control plane emits an `XBlobStreamedCh
 * To support XBlobBroadcast, XBlob will need a version number in the xblobs.  XBlobBroadcast will send the new version number in its XClientMessage and interested parties can request data with version number $>=n$
 * XBlob will need hard links and soft links
 
-Capability | Hard Link | Soft Link
+| Capability | Hard Link | Soft Link |
 ---
-Bumps Refcount | Yes (Prevents deletion) | No (Ephemeral watcher)
-Receives XBlobBroadcast | Yes | Yes
-Receives XBlobDeleted | N/A (Triggers when refcount hits 0) | Yes (Closes $fd$)
-Can issue XBlobGrant | Yes | No
+| Bumps Refcount | Yes (Prevents deletion) | No (Ephemeral watcher) |
+| Receives XBlobBroadcast | Yes | Yes |
+| Receives XBlobDeleted | N/A (Triggers when refcount hits 0) | Yes (Closes $fd$) |
+| Can issue XBlobGrant | Yes | No |
 
 * the XBlobHost program on user-laptop doesn't need to know that its holding an fd for the flammenwerfer app on user-phone to save cat.jpg to after applying the dog face filter.  It holds the fd until it gets an XBlobDeleted.
 
