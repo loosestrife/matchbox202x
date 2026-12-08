@@ -555,7 +555,7 @@ If `Producer.Node != Consumer.Node`, the control plane emits an `XBlobStreamedCh
 * XBlob will need hard links and soft links
 
 | Capability | Hard Link | Soft Link |
----
+| --- | --- | --- |
 | Bumps Refcount | Yes (Prevents deletion) | No (Ephemeral watcher) |
 | Receives XBlobBroadcast | Yes | Yes |
 | Receives XBlobDeleted | N/A (Triggers when refcount hits 0) | Yes (Closes $fd$) |
