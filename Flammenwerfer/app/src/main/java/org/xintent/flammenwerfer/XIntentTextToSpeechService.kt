@@ -104,9 +104,13 @@ class XIntentTextToSpeechService : TextToSpeechService() {
     }
 
     private fun showTtsFailureToast(result: XIntentClient.Result) {
-        val errorDetails = if (!result.success && result.errorMessage.isNotBlank()) ": ${result.errorMessage}" else ""
+        val toastMessage = if (!result.success && result.errorMessage.isNotBlank()) {
+            result.errorMessage
+        } else {
+            "XIntent TTS failed to connect to bridge"
+        }
         Handler(Looper.getMainLooper()).post {
-            Toast.makeText(applicationContext, "XIntent TTS failed to connect to bridge$errorDetails", Toast.LENGTH_LONG).show()
+            Toast.makeText(applicationContext, toastMessage, Toast.LENGTH_LONG).show()
         }
     }
 

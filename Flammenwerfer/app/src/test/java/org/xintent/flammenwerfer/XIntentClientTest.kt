@@ -167,4 +167,37 @@ class XIntentClientTest {
         assertEquals("DLNA (Samsung TU690T 43 TV (Mock))", playTargets[0].name)
         assertEquals("video/mp4, video/webm", playTargets[0].accept)
     }
+
+    @Test
+    fun testFormatConnectErrorForTtsSocketAbort() {
+        val bridge = org.xintent.flammenwerfer.config.BridgeConfig(
+            id = "b1",
+            name = "user-desktop",
+            url = "http://192.168.1.10:12345",
+            active = true,
+        )
+        val abortEx = java.net.SocketException("Software caused connection abort")
+        assertEquals(
+            "unable to connect to user-desktop:cool-tts: java.net.SocketException: ECONNABORTED",
+            XIntentDispatcher.formatConnectError(bridge, "cool-tts", abortEx),
+        )
+        assertEquals(
+            "unable to connect to desktop-2:cool-tts: java.net.SocketException: ECONNABORTED",
+            XIntentDispatcher.formatConnectError(bridge, "desktop-2:cool-tts", abortEx),
+        )
+
+        val causeEx = java.net.ConnectException("Failed to connect").apply {
+            initCause(RuntimeException("connect failed: ECONNREFUSED (Connection refused)"))
+        }
+        assertEquals(
+            "unable to connect to user-desktop:cool-tts: java.net.ConnectException: ECONNREFUSED",
+            XIntentDispatcher.formatConnectError(bridge, "cool-tts", causeEx),
+        )
+
+        val timeoutEx = java.net.SocketTimeoutException("Read timed out")
+        assertEquals(
+            "unable to connect to user-desktop:cool-tts: java.net.SocketTimeoutException: Read timed out",
+            XIntentDispatcher.formatConnectError(bridge, "cool-tts", timeoutEx),
+        )
+    }
 }

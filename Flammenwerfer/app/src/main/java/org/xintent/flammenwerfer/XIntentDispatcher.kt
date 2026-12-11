@@ -718,9 +718,10 @@ object XIntentDispatcher {
             XIntentLogManager.addLog("$logPrefix FAILED (${res.code})")
             XIntentClient.Result(success = false, errorMessage = "HTTP ${res.code}")
         } catch (e: Exception) {
-            Log.e(TAG, "Error sending ui.TextToSpeech to $fullUrl", e)
-            XIntentLogManager.addLog("$logPrefix ERROR: ${e.message}")
-            XIntentClient.Result(success = false, errorMessage = e.message ?: "Network error")
+            val errorMsg = formatConnectError(targetBridge, targetApp, e)
+            Log.e(TAG, "Error sending ui.TextToSpeech to $fullUrl: $errorMsg", e)
+            XIntentLogManager.addLog("$logPrefix ERROR: $errorMsg")
+            XIntentClient.Result(success = false, errorMessage = errorMsg)
         }
     }
 
@@ -925,5 +926,56 @@ object XIntentDispatcher {
 
     private fun JSONObject.putOptIfNotBlank(key: String, value: String) {
         if (value.isNotBlank()) put(key, value)
+    }
+
+    private val ERRNO_IN_MESSAGE_REGEX = Regex("""\bfailed:\s*(E[A-Z0-9]{2,})\b""")
+
+    private val SOCKET_MESSAGE_TO_ERRNO = listOf(
+        "software caused connection abort" to "ECONNABORTED",
+        "connection reset" to "ECONNRESET",
+        "connection refused" to "ECONNREFUSED",
+        "broken pipe" to "EPIPE",
+        "no route to host" to "EHOSTUNREACH",
+        "network is unreachable" to "ENETUNREACH",
+        "connection timed out" to "ETIMEDOUT",
+        "host is down" to "EHOSTDOWN",
+    )
+
+    internal fun formatTargetHostApp(bridge: BridgeConfig, targetApp: String): String {
+        val cleanApp = targetApp.trim()
+        if (cleanApp.contains(':')) return cleanApp
+        val host = bridge.name.trim().ifBlank { bridge.normalizedUrl }
+        return when {
+            host.isNotBlank() && cleanApp.isNotBlank() -> "$host:$cleanApp"
+            cleanApp.isNotBlank() -> cleanApp
+            else -> host
+        }
+    }
+
+    internal fun formatNetworkException(e: Throwable): String {
+        val errno = extractPosixErrno(e)
+        val detail = errno ?: e.message?.trim()?.takeIf { it.isNotBlank() } ?: "Network error"
+        return "${e.javaClass.name}: $detail"
+    }
+
+    internal fun formatConnectError(bridge: BridgeConfig, targetApp: String, e: Throwable): String {
+        val hostApp = formatTargetHostApp(bridge, targetApp)
+        return "unable to connect to $hostApp: ${formatNetworkException(e)}"
+    }
+
+    private fun extractPosixErrno(root: Throwable): String? {
+        var cur: Throwable? = root
+        var depth = 0
+        while (cur != null && depth < 8) {
+            val msg = cur.message.orEmpty()
+            ERRNO_IN_MESSAGE_REGEX.find(msg)?.groupValues?.getOrNull(1)?.let { return it }
+            val lower = msg.lowercase()
+            for ((phrase, symbol) in SOCKET_MESSAGE_TO_ERRNO) {
+                if (lower.contains(phrase)) return symbol
+            }
+            cur = cur.cause
+            depth++
+        }
+        return null
     }
 }
